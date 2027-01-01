@@ -4,126 +4,221 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MTA-2029 Command Center</title>
-  <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <aside class="sidebar">
-    <div class="brand">
-      <h1>🛡️ MTA-2029</h1>
-      <span>Command Center · Lớp 10 → 12</span>
-    </div>
-    <button class="nav-btn active" data-tab="dashboard">📊 Tổng quan</button>
-    <button class="nav-btn" data-tab="ai">🤖 Trợ lý AI</button>
-    <button class="nav-btn" data-tab="roadmap">🗺️ Lộ trình 3 năm</button>
-    <button class="nav-btn" data-tab="notes">📒 Sổ tay & Flashcard</button>
-    <button class="nav-btn" data-tab="profile">⚙️ SQL & Hồ sơ</button>
-    <div class="status-box" id="sync-status">Chế độ: Local only</div>
-  </aside>
-
-  <main class="main">
-    <div class="topbar">
-      <h2 id="page-title">📊 Tổng quan & Đánh giá Tuần / Tháng</h2>
-      <button class="btn btn-sm btn-amber" id="btn-sync-now">↻ Đồng bộ SQL</button>
-    </div>
-
-    <section id="tab-dashboard" class="tab-pane active">
-      <div class="grid-3">
-        <div class="card"><div class="label">Bài đã xong</div><div class="val" id="stat-done">0 / 0</div></div>
-        <div class="card"><div class="label">Ghi chú / Lỗi sai</div><div class="val" id="stat-notes">0</div></div>
-        <div class="card"><div class="label">Điểm Quiz TB</div><div class="val" id="stat-score">--</div></div>
-      </div>
-      <div class="grid-2">
-        <div class="card">
-          <h3>Đánh giá tuần</h3>
-          <textarea id="weekly-note" rows="3" placeholder="Nhận xét tuần này..."></textarea>
-          <button class="btn btn-sm" id="btn-save-eval">Lưu đánh giá</button>
-        </div>
-        <div class="card">
-          <h3>Mục tiêu tháng</h3>
-          <textarea id="monthly-note" rows="3" placeholder="Mục tiêu tháng tới..."></textarea>
-          <button class="btn btn-sm btn-amber" id="btn-save-month">Lưu mục tiêu</button>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-badge">🛡️</div>
+        <div>
+          <h1 class="brand-title">MTA-2029</h1>
+          <p class="brand-sub">Command Center · 10 → 12</p>
         </div>
       </div>
-    </section>
 
-    <section id="tab-ai" class="tab-pane">
-      <div class="card">
-        <div class="row">
-          <select id="ai-subject">
-            <option>Toán</option><option>Vật lí</option><option>Hóa học</option>
-            <option>Tiếng Anh</option><option>Tin học</option><option>Ngữ văn</option>
-            <option>Lịch sử</option><option>Địa lí</option><option>Sinh học</option>
-          </select>
-          <select id="ai-mode">
-            <option>Giải từng bước</option><option>Giải nhanh</option>
-            <option>Tạo Mini-Quiz</option><option>Tóm tắt ôn thi</option>
-          </select>
-        </div>
-        <div class="chat-box" id="chat-box"></div>
-        <div class="row">
-          <input id="chat-input" placeholder="Nhập câu hỏi hoặc đề bài..." />
-          <button class="btn" id="btn-send-chat">Gửi</button>
-        </div>
+      <nav class="nav">
+        <button class="nav-btn active" data-tab="dashboard">
+          <span class="nav-icon">📊</span> Tổng quan
+        </button>
+        <button class="nav-btn" data-tab="ai">
+          <span class="nav-icon">🤖</span> Trợ lý AI
+        </button>
+        <button class="nav-btn" data-tab="roadmap">
+          <span class="nav-icon">🗺️</span> Lộ trình 3 năm
+        </button>
+        <button class="nav-btn" data-tab="notes">
+          <span class="nav-icon">🗂️</span> Sổ tay & Flashcard
+        </button>
+        <button class="nav-btn" data-tab="settings">
+          <span class="nav-icon">⚙️</span> SQL & Hồ sơ
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div id="sync-status" class="status-pill">Đang kết nối SQL...</div>
       </div>
-    </section>
+    </aside>
 
-    <section id="tab-roadmap" class="tab-pane">
-      <div class="card">
-        <div class="row">
-          <button class="btn btn-sm grade-btn" data-grade="10">Lớp 10</button>
-          <button class="btn btn-sm btn-ghost grade-btn" data-grade="11">Lớp 11</button>
-          <button class="btn btn-sm btn-ghost grade-btn" data-grade="12">Lớp 12</button>
-          <button class="btn btn-sm btn-amber" id="btn-add-lesson">+ Thêm bài</button>
+    <!-- Main Workspace -->
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h2 id="page-title">Tổng quan & Đánh giá</h2>
+          <p id="page-desc" class="muted">Theo dõi tiến độ mục tiêu Học viện Kỹ thuật Quân sự 2029</p>
         </div>
-        <div id="roadmap-list"></div>
+        <div class="topbar-actions">
+          <span id="ai-badge" class="badge badge-ok">AI: Sẵn sàng</span>
+          <button id="btn-sync-now" class="btn btn-amber">↻ Đồng bộ SQL</button>
+        </div>
+      </header>
+
+      <!-- TAB 1: DASHBOARD -->
+      <section id="tab-dashboard" class="tab-pane active">
+        <div class="bento-stats">
+          <div class="card stat-card">
+            <span class="stat-label">Bài học đã hoàn thành</span>
+            <div id="stat-done" class="stat-value">0 / 3</div>
+            <div class="progress-bar"><div id="stat-progress" class="progress-fill" style="width: 0%"></div></div>
+          </div>
+          <div class="card stat-card">
+            <span class="stat-label">Ghi chú & Lỗi sai</span>
+            <div id="stat-notes" class="stat-value">1</div>
+            <span class="stat-hint">Tự đồng bộ từ Quiz</span>
+          </div>
+          <div class="card stat-card">
+            <span class="stat-label">Điểm Quiz trung bình</span>
+            <div id="stat-score" class="stat-value">--</div>
+            <span class="stat-hint">Mục tiêu: ≥ 85%</span>
+          </div>
+        </div>
+
+        <div class="bento-grid-2">
+          <div class="card panel">
+            <div class="panel-head">
+              <h3>Đánh giá tuần</h3>
+              <span class="tag">Weekly Log</span>
+            </div>
+            <textarea id="weekly-note" placeholder="Tuần này đã chắc phần nào? Hay sai ở đâu?"></textarea>
+            <div class="panel-foot">
+              <button id="btn-save-eval" class="btn btn-primary">Lưu đánh giá</button>
+            </div>
+          </div>
+
+          <div class="card panel">
+            <div class="panel-head">
+              <h3>Mục tiêu tháng</h3>
+              <span class="tag tag-amber">Monthly Ops</span>
+            </div>
+            <textarea id="monthly-note" placeholder="Ví dụ: Chắc ngữ pháp nền tảng Tiếng Anh, nắm vững động học Vật lí 10..."></textarea>
+            <div class="panel-foot">
+              <button id="btn-save-month" class="btn btn-amber">Lưu mục tiêu</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: AI ASSISTANT -->
+      <section id="tab-ai" class="tab-pane">
+        <div class="card ai-container">
+          <div class="ai-toolbar">
+            <div class="control-group">
+              <label>Môn học</label>
+              <select id="ai-subject">
+                <option value="Toán">Toán</option>
+                <option value="Vật lí">Vật lí</option>
+                <option value="Hóa học">Hóa học</option>
+                <option value="Tiếng Anh">Tiếng Anh</option>
+              </select>
+            </div>
+            <div class="control-group">
+              <label>Chế độ</label>
+              <select id="ai-mode">
+                <option value="Giải chi tiết & bẫy đề">Giải chi tiết & bẫy đề</option>
+                <option value="Gợi ý tư duy (không lộ đáp án)">Gợi ý tư duy</option>
+                <option value="Tạo 3 câu luyện nhanh">Tạo 3 câu luyện nhanh</option>
+              </select>
+            </div>
+            <button id="btn-clear-chat" class="btn btn-ghost btn-sm">Xóa hội thoại</button>
+          </div>
+
+          <div id="chat-box" class="chat-box"></div>
+
+          <div class="chat-input-bar">
+            <input id="chat-input" type="text" placeholder="Nhập câu hỏi bài tập hoặc khái niệm cần giải thích... (Enter để gửi)" />
+            <button id="btn-send-chat" class="btn btn-primary">Gửi</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: ROADMAP -->
+      <section id="tab-roadmap" class="tab-pane">
+        <div class="card panel">
+          <div class="panel-head wrap">
+            <div class="segmented">
+              <button class="grade-btn active" data-grade="10">Lớp 10</button>
+              <button class="grade-btn" data-grade="11">Lớp 11</button>
+              <button class="grade-btn" data-grade="12">Lớp 12</button>
+            </div>
+            <button id="btn-add-lesson" class="btn btn-primary">+ Thêm bài học</button>
+          </div>
+          <div id="roadmap-list" class="lesson-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: NOTES & FLASHCARDS -->
+      <section id="tab-notes" class="tab-pane">
+        <div class="card panel add-note-panel">
+          <div class="panel-head">
+            <h3>Thêm thẻ ghi nhớ mới</h3>
+            <span class="tag">Bấm vào thẻ để lật</span>
+          </div>
+          <div class="note-form">
+            <select id="note-subject">
+              <option value="Toán">Toán</option>
+              <option value="Vật lí">Vật lí</option>
+              <option value="Hóa học">Hóa học</option>
+              <option value="Tiếng Anh">Tiếng Anh</option>
+            </select>
+            <input id="note-front" type="text" placeholder="Mặt trước (Công thức / Câu hỏi)" />
+            <input id="note-back" type="text" placeholder="Mặt sau (Giải thích / Bẫy hay gặp)" />
+            <button id="btn-add-note" class="btn btn-primary">+ Thêm thẻ</button>
+          </div>
+        </div>
+        <div id="flash-grid" class="flash-grid"></div>
+      </section>
+
+      <!-- TAB 5: SETTINGS -->
+      <section id="tab-settings" class="tab-pane">
+        <div class="bento-grid-2">
+          <div class="card panel">
+            <div class="panel-head">
+              <h3>Hồ sơ học tập & AI</h3>
+              <span class="tag">Gemini API</span>
+            </div>
+            <label class="field-label">Hồ sơ gửi kèm AI</label>
+            <textarea id="profile-text" rows="4"></textarea>
+            <label class="field-label">Gemini API Key</label>
+            <input id="api-key" type="password" placeholder="Dán API Key tại đây..." />
+            <div class="panel-foot">
+              <button id="btn-save-profile" class="btn btn-primary">Lưu hồ sơ & Key</button>
+            </div>
+          </div>
+
+          <div class="card panel">
+            <div class="panel-head">
+              <h3>Cấu hình Supabase SQL</h3>
+              <span class="tag tag-amber">Cloud Sync</span>
+            </div>
+            <label class="field-label">Project URL</label>
+            <input id="sb-url" type="text" placeholder="https://xxxx.supabase.co" />
+            <label class="field-label">Publishable / Anon Key</label>
+            <input id="sb-key" type="password" placeholder="sb_publishable_..." />
+            <label class="field-label">User Key (Mã hồ sơ riêng)</label>
+            <input id="sb-user-key" type="text" placeholder="ducminh-mta-2029" />
+            <div class="panel-foot">
+              <button id="btn-save-sql" class="btn btn-amber">Lưu & Kéo dữ liệu SQL</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Quiz Modal -->
+  <div id="quiz-modal" class="modal">
+    <div class="card modal-box">
+      <div class="panel-head">
+        <h3 id="quiz-title">Mini-Quiz</h3>
+        <button id="btn-close-quiz" class="btn btn-ghost btn-sm">✕</button>
       </div>
-    </section>
-
-    <section id="tab-notes" class="tab-pane">
-      <div class="card">
-        <div class="grid-3">
-          <select id="note-subject"><option>Toán</option><option>Vật lí</option><option>Hóa học</option><option>Tiếng Anh</option><option>Tin học</option></select>
-          <input id="note-front" placeholder="Câu hỏi / Công thức" />
-          <input id="note-back" placeholder="Lỗi sai / Mẹo nhớ" />
-        </div>
-        <button class="btn btn-sm" id="btn-add-note">+ Lưu thẻ</button>
-        <div class="flash-grid" id="flash-grid"></div>
-      </div>
-    </section>
-
-    <section id="tab-profile" class="tab-pane">
-      <div class="grid-2">
-        <div class="card">
-          <h3>Hồ sơ cố định & AI</h3>
-          <textarea id="profile-text" rows="7"></textarea>
-          <label>Gemini API Key (chỉ lưu local)</label>
-          <input id="api-key" type="password" placeholder="AIzaSy..." />
-          <button class="btn" id="btn-save-profile">Lưu hồ sơ</button>
-        </div>
-        <div class="card">
-          <h3>Cấu hình đồng bộ SQL (Supabase)</h3>
-          <label>Mã định danh (User Key)</label>
-          <input id="sb-user-key" placeholder="vd: ducminh-mta-2029" />
-          <label>Supabase Project URL</label>
-          <input id="sb-url" placeholder="https://xxxx.supabase.co" />
-          <label>Supabase Anon Key</label>
-          <input id="sb-key" type="password" placeholder="eyJ..." />
-          <button class="btn btn-amber" id="btn-save-sql">Lưu & kéo dữ liệu SQL</button>
-        </div>
-      </div>
-    </section>
-  </main>
-
-  <div class="modal-bg" id="quiz-modal">
-    <div class="modal">
-      <h3 id="quiz-title">Mini-Quiz</h3>
-      <p id="quiz-q"></p>
-      <div id="quiz-opts"></div>
-      <p id="quiz-feedback"></p>
-      <button class="btn btn-sm btn-ghost" id="btn-close-quiz">Đóng</button>
+      <p id="quiz-q" class="quiz-question"></p>
+      <div id="quiz-opts" class="quiz-opts"></div>
+      <p id="quiz-feedback" class="quiz-feedback"></p>
     </div>
   </div>
 
-  <script src="./script.js"></script>
+  <script src="script.js"></script>
 </body>
 </html>
