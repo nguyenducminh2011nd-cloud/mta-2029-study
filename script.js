@@ -17,7 +17,7 @@ const DEFAULT_STATE = {
   weeklyNote: '',
   monthlyNote: '',
   pomoMinutes: 0,
-  studyLogs: [], // { date: 'YYYY-MM-DD', subject: 'Toán', minutes: 25 }
+  studyLogs: [],
   quizScores: [],
   chats: {},
   roadmap: [
@@ -40,7 +40,8 @@ const TAB_META = {
 };
 
 function loadInitialState() {
-  const current = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+  let current = null;
+  try { current = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch {}
   let legacy = null;
   for (const k of LEGACY_STORAGE_KEYS) {
     const raw = localStorage.getItem(k);
@@ -60,6 +61,7 @@ function loadInitialState() {
 let state = loadInitialState();
 state.supabase = { ...DEFAULT_STATE.supabase, ...(state.supabase || {}) };
 state.studyLogs = Array.isArray(state.studyLogs) ? state.studyLogs : [];
+state.chats = (state.chats && typeof state.chats === 'object') ? state.chats : {};
 state.notes = (Array.isArray(state.notes) ? state.notes : []).map(n => ({
   trap: 'Điều kiện',
   ease: 2.5,
@@ -70,17 +72,26 @@ state.notes = (Array.isArray(state.notes) ? state.notes : []).map(n => ({
 }));
 
 let pendingImage = null;
+let isSendingChat = false;
 let pomoSeconds = 25 * 60;
 let pomoPreset = 25;
 let pomoTimer = null;
 
 function todayKey(offsetDays = 0) {
-  const d = new Date(Date.now() + offsetDays * DAY_MS);
-  return d.toISOString().slice(0, 10);
+  return new Date(Date.now() + offsetDays * DAY_MS).toISOString().slice(0, 10);
 }
 
 function saveLocal() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Nếu ảnh base64 làm đầy localStorage, lưu bản rút gọn ảnh chat
+    const slim = { ...state, chats: {} };
+    for (const [k, list] of Object.entries(state.chats || {})) {
+      slim.chats[k] = (list || []).map(({ image, ...rest }) => rest);
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
+  }
 }
 
 function hasSupabase() {
@@ -104,11 +115,13 @@ function restBase() {
 }
 
 function setStatus(text) {
-  document.getElementById('sync-status').textContent = text;
+  const el = document.getElementById('sync-status');
+  if (el) el.textContent = text;
 }
 
 function updateAIBadge() {
   const badge = document.getElementById('ai-badge');
+  if (!badge) return;
   if (state.apiKey?.trim()) {
     badge.textContent = 'AI: Gemini đã gắn';
     badge.className = 'badge badge-ok';
@@ -172,7 +185,6 @@ async function syncToSQL() {
       });
     }
 
-    // Đồng bộ bảng study_logs nếu tồn tại trên Supabase (không làm lỗi nếu chưa tạo bảng)
     try {
       if (state.studyLogs.length) {
         const rows = state.studyLogs.slice(-120).map(l => ({
@@ -563,9 +575,14 @@ window.saveChatToNotes = async (sub, idx) => {
 };
 
 async function sendChat() {
+  if (isSendingChat) return;
   const input = document.getElementById('chat-input');
+  const sendBtn = document.getElementById('btn-send-chat');
   const text = input.value.trim();
   if (!text && !pendingImage) return;
+
+  isSendingChat = true;
+  sendBtn.disabled = true;
 
   const sub = document.getElementById('ai-subject').value;
   const mode = document.getElementById('ai-mode').value;
@@ -574,17 +591,23 @@ async function sendChat() {
   state.chats[sub] = state.chats[sub] || [];
   const imgSnapshot = pendingImage ? pendingImage.dataUrl : null;
   state.chats[sub].push({ role: 'user', text: text || '(Xem ảnh đề bài)', image: imgSnapshot });
+  state.chats[sub].push({ role: 'ai', text: '⏳ Đang xử lý phản hồi...' });
+  const pendingIdx = state.chats[sub].length - 1;
+
   input.value = '';
   clearPendingImage();
   renderChat();
 
-  const recentNotes = state.notes.filter(n => n.subject === sub).slice(0, 3).map(n => `- ${n.front}: ${n.back}`).join('\n');
-  const historyText = state.chats[sub].slice(-6).map(m => `${m.role === 'user' ? 'Học sinh' : 'AI'}: ${m.text}`).join('\n');
+  const apiKey = (state.apiKey || document.getElementById('api-key')?.value || '').trim();
+  let reply = '⚠️ Chưa có Gemini API Key. Mở tab **SQL & Hồ sơ**, dán key rồi bấm **Lưu hồ sơ & Key**.';
 
-  let reply = `[Mô phỏng · ${sub} · ${mode}] Đã nạp hồ sơ. Hãy kiểm tra điều kiện, công thức và bẫy đề.`;
-
-  if (state.apiKey?.trim()) {
+  if (apiKey) {
+    state.apiKey = apiKey;
+    updateAIBadge();
+    const recentNotes = state.notes.filter(n => n.subject === sub).slice(0, 3).map(n => `- ${n.front}: ${n.back}`).join('\n');
+    const historyText = state.chats[sub].slice(-7, -1).map(m => `${m.role === 'user' ? 'Học sinh' : 'AI'}: ${m.text}`).join('\n');
     const prompt = `${state.profile}\nMôn: ${sub} | Chế độ: ${mode}\n${recentNotes ? `Lỗi sai / lưu ý gần đây:\n${recentNotes}\n` : ''}Lịch sử gần đây:\n${historyText}\n\nTrả lời súc tích, dùng LaTeX ($...$ hoặc $$...$$) cho công thức.`;
+
     const parts = [{ text: prompt }];
     if (imgSnapshot) {
       const match = imgSnapshot.match(/^data:(.*?);base64,(.*)$/);
@@ -599,7 +622,7 @@ async function sendChat() {
     try {
       for (const model of models) {
         const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(state.apiKey.trim())}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -607,22 +630,24 @@ async function sendChat() {
           }
         );
         if (res.status === 429) { reply = '⚠️ Chạm giới hạn lượt gọi (429). Thử lại sau 30–60s.'; lastError = ''; break; }
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         const textOut = data?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (res.ok && textOut) { reply = textOut; lastError = ''; break; }
         const msg = data?.error?.message || `HTTP ${res.status}`;
-        lastError = `Lỗi API (${model}): ${msg}`;
+        lastError = `⚠️ Lỗi API (${model}): ${msg}`;
         if (!/no longer available|not found|not supported|high demand|overloaded|unavailable/i.test(msg) && ![500, 502, 503, 504].includes(res.status)) break;
       }
       if (lastError) reply = lastError;
-    } catch {
-      reply = '⚠️ Lỗi kết nối mạng hoặc API Key bị chặn.';
+    } catch (err) {
+      reply = `⚠️ Lỗi kết nối mạng hoặc CORS: ${err?.message || 'Không gọi được API'}`;
     }
   }
 
-  state.chats[sub].push({ role: 'ai', text: reply });
+  state.chats[sub][pendingIdx] = { role: 'ai', text: reply };
   saveLocal();
   renderChat();
+  isSendingChat = false;
+  sendBtn.disabled = false;
 }
 
 function setPendingImage(file) {
@@ -879,7 +904,7 @@ document.getElementById('btn-toggle-key').addEventListener('click', () => {
 });
 
 document.getElementById('btn-ping-api').addEventListener('click', async () => {
-  const key = document.getElementById('api-key').value.trim() || state.apiKey;
+  const key = (document.getElementById('api-key').value || state.apiKey || '').trim();
   if (!key) return alert('Chưa có API Key.');
   try {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
