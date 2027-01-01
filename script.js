@@ -1,8 +1,12 @@
-const STORAGE_KEY = 'mta2029_v3_state';
+const STORAGE_KEY = 'mta2029_v4_state';
+const DAY_MS = 86400000;
 
 const DEFAULT_STATE = {
   gradeFilter: '10',
+  subjectFilter: 'ALL',
+  noteFilter: 'ALL',
   apiKey: '',
+  aiModel: 'auto',
   supabase: {
     url: 'https://iuezvuzvnhscxkqdrccp.supabase.co',
     key: 'sb_publishable_o8O08I4ZFykn4f7It54BmA_tr_8lhDq',
@@ -12,6 +16,7 @@ const DEFAULT_STATE = {
   weeklyNote: '',
   monthlyNote: '',
   pomoMinutes: 0,
+  studyLogs: [], // { date: 'YYYY-MM-DD', subject: 'Toán', minutes: 25 }
   quizScores: [],
   chats: {},
   roadmap: [
@@ -20,22 +25,40 @@ const DEFAULT_STATE = {
     { id: 3, grade: '10', subject: 'Tiếng Anh', title: 'Các thì nền tảng', done: false }
   ],
   notes: [
-    { id: 1, subject: 'Toán', front: 'Điều kiện √A', back: 'A ≥ 0 (nhớ kiểm tra mẫu ≠ 0)' }
+    { id: 1, subject: 'Toán', trap: 'Điều kiện', front: 'Điều kiện √A', back: 'A ≥ 0 (nhớ kiểm tra mẫu ≠ 0)', ease: 2.5, interval: 1, reps: 0, dueAt: Date.now() }
   ]
 };
 
 const TAB_META = {
   dashboard: ['Tổng quan & Đánh giá', 'Theo dõi tiến độ mục tiêu Học viện Kỹ thuật Quân sự 2029'],
-  ai: ['Trợ lý AI Học tập', 'Có nhớ ngữ cảnh hội thoại & tự nhắc lỗi sai từ Sổ tay'],
+  ai: ['Trợ lý AI Học tập', 'KaTeX · Dán ảnh đề bài · Nhớ ngữ cảnh & lỗi sai Sổ tay'],
   roadmap: ['Lộ trình 3 năm', 'Đánh dấu hoàn thành bài học và luyện Mini-Quiz ngay'],
-  notes: ['Sổ tay & Flashcard', 'Lưu công thức và lỗi sai thường gặp để ôn nhanh'],
+  notes: ['Sổ tay & SM-2', 'Spaced Repetition tính lịch ôn tự động theo mức độ nhớ'],
+  reports: ['Thống kê tuần & Báo cáo tháng', 'Tự nhận diện môn cần cải thiện & phân bổ lại giờ học'],
   settings: ['SQL & Hồ sơ', 'Cấu hình đồng bộ Supabase và Gemini API Key']
 };
 
 let state = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null') || structuredClone(DEFAULT_STATE);
 state.supabase = { ...DEFAULT_STATE.supabase, ...(state.supabase || {}) };
-if (!state.supabase.url) state.supabase.url = DEFAULT_STATE.supabase.url;
-if (!state.supabase.key) state.supabase.key = DEFAULT_STATE.supabase.key;
+state.studyLogs = Array.isArray(state.studyLogs) ? state.studyLogs : [];
+state.notes = (Array.isArray(state.notes) ? state.notes : []).map(n => ({
+  trap: 'Điều kiện',
+  ease: 2.5,
+  interval: 1,
+  reps: 0,
+  dueAt: Date.now(),
+  ...n
+}));
+
+let pendingImage = null; // { mimeType, base64, dataUrl }
+let pomoSeconds = 25 * 60;
+let pomoPreset = 25;
+let pomoTimer = null;
+
+function todayKey(offsetDays = 0) {
+  const d = new Date(Date.now() + offsetDays * DAY_MS);
+  return d.toISOString().slice(0, 10);
+}
 
 function saveLocal() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -76,6 +99,15 @@ function updateAIBadge() {
   }
 }
 
+function recordStudyMinutes(subject, minutes) {
+  if (!minutes || minutes <= 0) return;
+  const date = todayKey(0);
+  const existing = state.studyLogs.find(x => x.date === date && x.subject === subject);
+  if (existing) existing.minutes += minutes;
+  else state.studyLogs.push({ date, subject, minutes });
+  state.pomoMinutes = (state.pomoMinutes || 0) + minutes;
+}
+
 async function syncToSQL() {
   saveLocal();
   if (!hasSupabase()) {
@@ -99,27 +131,25 @@ async function syncToSQL() {
       }])
     });
 
-    await fetch(`${base}/roadmap_lessons?user_key=eq.${encodeURIComponent(userKey)}`, {
-      method: 'DELETE',
-      headers: sbHeaders()
-    });
+    await fetch(`${base}/roadmap_lessons?user_key=eq.${encodeURIComponent(userKey)}`, { method: 'DELETE', headers: sbHeaders() });
     if (state.roadmap.length) {
       await fetch(`${base}/roadmap_lessons`, {
         method: 'POST',
         headers: sbHeaders(),
-        body: JSON.stringify(state.roadmap.map(r => ({ ...r, user_key: userKey })))
+        body: JSON.stringify(state.roadmap.map(r => ({
+          id: r.id, grade: r.grade, subject: r.subject, title: r.title, done: r.done, user_key: userKey
+        })))
       });
     }
 
-    await fetch(`${base}/study_notes?user_key=eq.${encodeURIComponent(userKey)}`, {
-      method: 'DELETE',
-      headers: sbHeaders()
-    });
+    await fetch(`${base}/study_notes?user_key=eq.${encodeURIComponent(userKey)}`, { method: 'DELETE', headers: sbHeaders() });
     if (state.notes.length) {
       await fetch(`${base}/study_notes`, {
         method: 'POST',
         headers: sbHeaders(),
-        body: JSON.stringify(state.notes.map(n => ({ ...n, user_key: userKey })))
+        body: JSON.stringify(state.notes.map(n => ({
+          id: n.id, subject: n.subject, front: n.front, back: n.back, user_key: userKey
+        })))
       });
     }
     setStatus('Đã đồng bộ SQL ✓');
@@ -144,11 +174,14 @@ async function pullFromSQL() {
       state.profile = profiles[0].profile_text ?? state.profile;
       state.weeklyNote = profiles[0].weekly_note ?? '';
       state.monthlyNote = profiles[0].monthly_note ?? '';
-      state.pomoMinutes = profiles[0].pomo_minutes ?? 0;
+      state.pomoMinutes = Math.max(state.pomoMinutes || 0, profiles[0].pomo_minutes ?? 0);
       state.quizScores = profiles[0].quiz_scores ?? [];
     }
     if (Array.isArray(roadmap) && roadmap.length) state.roadmap = roadmap;
-    if (Array.isArray(notes) && notes.length) state.notes = notes;
+    if (Array.isArray(notes) && notes.length) {
+      const localMap = new Map(state.notes.map(x => [x.id, x]));
+      state.notes = notes.map(n => ({ ...(localMap.get(n.id) || { ease: 2.5, interval: 1, reps: 0, dueAt: Date.now() }), ...n }));
+    }
     saveLocal();
     hydrateInputs();
     renderAll();
@@ -158,12 +191,139 @@ async function pullFromSQL() {
   }
 }
 
+function escapeHtml(str) {
+  return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function renderMathText(raw) {
+  const safe = escapeHtml(raw);
+  const lines = safe.split('\n');
+  let html = '';
+  let inList = false;
+
+  for (const lineRaw of lines) {
+    const line = lineRaw.trim();
+    if (/^[\*\-]\s+/.test(line)) {
+      if (!inList) { html += '<ul>'; inList = true; }
+      html += `<li>${line.replace(/^[\*\-]\s+/, '').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')}</li>`;
+    } else {
+      if (inList) { html += '</ul>'; inList = false; }
+      if (line) html += `<p>${line.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')}</p>`;
+    }
+  }
+  if (inList) html += '</ul>';
+  return html;
+}
+
+function applyKatex(container) {
+  if (!window.katex) return;
+  container.querySelectorAll('.msg.ai').forEach(msg => {
+    const walk = (node) => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const txt = node.nodeValue;
+        if (!txt || !txt.includes('$')) return;
+        const frag = document.createDocumentFragment();
+        const parts = txt.split(/(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$)/g);
+        for (const p of parts) {
+          if (p.startsWith('$$') && p.endsWith('$$')) {
+            const span = document.createElement('div');
+            try { window.katex.render(p.slice(2, -2), span, { displayMode: true, throwOnError: false }); } catch { span.textContent = p; }
+            frag.appendChild(span);
+          } else if (p.startsWith('$') && p.endsWith('$')) {
+            const span = document.createElement('span');
+            try { window.katex.render(p.slice(1, -1), span, { displayMode: false, throwOnError: false }); } catch { span.textContent = p; }
+            frag.appendChild(span);
+          } else if (p) {
+            frag.appendChild(document.createTextNode(p));
+          }
+        }
+        node.replaceWith(frag);
+      } else if (node.nodeType === Node.ELEMENT_NODE && !['CODE', 'PRE', 'BUTTON'].includes(node.tagName)) {
+        [...node.childNodes].forEach(walk);
+      }
+    };
+    walk(msg);
+  });
+}
+
+function getLast7DaysMinutes() {
+  const days = [];
+  for (let i = 6; i >= 0; i--) {
+    const date = todayKey(-i);
+    const label = date.slice(5);
+    const mins = state.studyLogs.filter(x => x.date === date).reduce((s, x) => s + x.minutes, 0);
+    days.push({ date, label, mins });
+  }
+  return days;
+}
+
+function buildMonthlyReport() {
+  const monthPrefix = todayKey(0).slice(0, 7);
+  const monthLogs = state.studyLogs.filter(x => x.date.startsWith(monthPrefix));
+  const totalMins = monthLogs.reduce((s, x) => s + x.minutes, 0);
+  const subjects = ['Toán', 'Vật lí', 'Hóa học', 'Tiếng Anh', 'Tin / AI'];
+  const bySub = Object.fromEntries(subjects.map(s => [s, 0]));
+  monthLogs.forEach(x => { bySub[x.subject] = (bySub[x.subject] || 0) + x.minutes; });
+
+  const notesBySub = Object.fromEntries(subjects.map(s => [s, state.notes.filter(n => n.subject === s).length]));
+  const scores = subjects.map(s => ({
+    subject: s,
+    mins: bySub[s],
+    notes: notesBySub[s],
+    needScore: (notesBySub[s] * 25) - (bySub[s] / 30)
+  })).sort((a, b) => b.needScore - a.needScore);
+
+  const totalNeed = scores.reduce((sum, x) => sum + Math.max(10, x.needScore + 20), 0);
+  const recs = scores.map(x => ({
+    subject: x.subject,
+    pct: Math.round((Math.max(10, x.needScore + 20) / totalNeed) * 100)
+  }));
+
+  return { monthPrefix, totalMins, bySub, weakest: scores[0], recs };
+}
+
+function renderReports() {
+  const days = getLast7DaysMinutes();
+  const weekTotal = days.reduce((s, d) => s + d.mins, 0);
+  const maxMins = Math.max(60, ...days.map(d => d.mins));
+
+  document.getElementById('week-total-badge').textContent = `${weekTotal} phút (${(weekTotal / 60).toFixed(1)}h)`;
+  document.getElementById('weekly-chart').innerHTML = days.map(d => `
+    <div class="bar-col">
+      <span class="muted small">${d.mins}m</span>
+      <div class="bar-fill" style="height:${Math.max(6, Math.round((d.mins / maxMins) * 110))}px"></div>
+      <span class="small">${d.label}</span>
+    </div>`).join('');
+
+  const report = buildMonthlyReport();
+  document.getElementById('subject-breakdown').innerHTML = Object.entries(report.bySub).map(([sub, mins]) => `
+    <div class="breakdown-row">
+      <span><strong>${sub}</strong></span>
+      <span class="muted">${mins} phút (${(mins / 60).toFixed(1)}h)</span>
+    </div>`).join('');
+
+  document.getElementById('monthly-report-box').innerHTML = `
+    <p><strong>Tháng ${report.monthPrefix}:</strong> Tổng <strong>${(report.totalMins / 60).toFixed(1)} giờ</strong> (${report.totalMins} phút).</p>
+    <p><strong>Môn ưu tiên cải thiện:</strong> <span class="tag">${report.weakest.subject}</span> — đang có ${report.weakest.notes} thẻ lỗi/công thức và ${report.weakest.mins} phút trong tháng.</p>
+    <p><strong>Đề xuất phân bổ lại thời gian tháng tới:</strong></p>
+    <ul>${report.recs.map(r => `<li><strong>${r.subject}:</strong> ${r.pct}% tổng giờ học</li>`).join('')}</ul>
+  `;
+}
+
 function renderDashboard() {
   const total = state.roadmap.length || 1;
   const done = state.roadmap.filter(r => r.done).length;
   document.getElementById('stat-done').textContent = `${done} / ${state.roadmap.length}`;
   document.getElementById('stat-progress').style.width = `${Math.round((done / total) * 100)}%`;
+
+  const weekMins = getLast7DaysMinutes().reduce((s, d) => s + d.mins, 0);
+  document.getElementById('stat-week-hours').textContent = `${(weekMins / 60).toFixed(1)}h`;
+  document.getElementById('stat-week-delta').textContent = `${weekMins} / 840 phút mục tiêu tuần`;
+
+  const dueCount = state.notes.filter(n => (n.dueAt || 0) <= Date.now()).length;
+  document.getElementById('stat-due-cards').textContent = `${dueCount} thẻ tới hạn ôn`;
   document.getElementById('stat-notes').textContent = state.notes.length;
+
   const avg = state.quizScores.length
     ? Math.round(state.quizScores.reduce((a, b) => a + b, 0) / state.quizScores.length) + '%'
     : '--';
@@ -171,16 +331,17 @@ function renderDashboard() {
 }
 
 function renderRoadmap() {
-  const list = state.roadmap.filter(r => r.grade === state.gradeFilter);
+  const subFilter = document.getElementById('roadmap-subject-filter').value;
+  const list = state.roadmap.filter(r => r.grade === state.gradeFilter && (subFilter === 'ALL' || r.subject === subFilter));
   const el = document.getElementById('roadmap-list');
   if (!list.length) {
-    el.innerHTML = `<p class="muted">Chưa có bài học cho lớp ${state.gradeFilter}. Bấm "+ Thêm bài học" để bắt đầu.</p>`;
+    el.innerHTML = `<p class="muted">Chưa có bài học phù hợp cho lớp ${state.gradeFilter}.</p>`;
     return;
   }
   el.innerHTML = list.map(r => `
     <div class="lesson ${r.done ? 'done' : ''}">
       <div><span class="tag">${r.subject}</span> &nbsp; <strong>${r.title}</strong> ${r.done ? '✓' : ''}</div>
-      <div class="lesson-actions">
+      <div class="btn-row">
         <button class="btn btn-sm ${r.done ? '' : 'btn-primary'}" onclick="toggleLesson(${r.id})">${r.done ? 'Bỏ xong' : 'Xong bài'}</button>
         <button class="btn btn-sm btn-amber" onclick="openQuiz(${r.id})">Quiz</button>
       </div>
@@ -191,6 +352,7 @@ window.toggleLesson = async (id) => {
   const item = state.roadmap.find(r => r.id === id);
   if (!item) return;
   item.done = !item.done;
+  if (item.done) recordStudyMinutes(item.subject, 20);
   await syncToSQL();
   renderAll();
   if (item.done) openQuiz(id);
@@ -211,19 +373,69 @@ window.openQuiz = (id) => {
 
 window.finishQuiz = async (ok, subject, title) => {
   state.quizScores.push(ok ? 100 : 40);
-  if (!ok) state.notes.unshift({ id: Date.now(), subject, front: `Lỗi: ${title}`, back: 'Cần rà lại điều kiện và bước biến đổi.' });
-  document.getElementById('quiz-feedback').textContent = ok ? 'Chuẩn! +100 điểm.' : 'Sai rồi — đã thêm vào Sổ tay.';
+  if (!ok) {
+    state.notes.unshift({
+      id: Date.now(), subject, trap: 'Điều kiện',
+      front: `Lỗi: ${title}`, back: 'Cần rà lại điều kiện và bước biến đổi.',
+      ease: 2.3, interval: 1, reps: 0, dueAt: Date.now()
+    });
+  }
+  document.getElementById('quiz-feedback').textContent = ok ? 'Chuẩn! +100 điểm.' : 'Sai rồi — đã thêm vào Sổ tay SM-2.';
   await syncToSQL();
   renderDashboard();
   renderNotes();
+  renderReports();
+};
+
+window.rateNoteSM2 = async (id, quality) => {
+  // quality: 1 = Quên, 3 = Mơ hồ, 5 = Nhớ
+  const n = state.notes.find(x => x.id === id);
+  if (!n) return;
+  if (quality < 3) {
+    n.reps = 0;
+    n.interval = 1;
+  } else {
+    if (n.reps === 0) n.interval = 1;
+    else if (n.reps === 1) n.interval = 3;
+    else n.interval = Math.round(n.interval * n.ease);
+    n.reps += 1;
+  }
+  n.ease = Math.max(1.3, +(n.ease + (0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02))).toFixed(2));
+  n.dueAt = Date.now() + n.interval * DAY_MS;
+  await syncToSQL();
+  renderNotes();
+  renderDashboard();
 };
 
 function renderNotes() {
-  document.getElementById('flash-grid').innerHTML = state.notes.map(n => `
-    <div class="flashcard" onclick="this.classList.toggle('flipped')">
-      <div><span class="tag">${n.subject}</span><div style="margin-top:10px"><strong>${n.front}</strong></div></div>
-      <div class="back">${n.back}</div>
-    </div>`).join('');
+  const f = state.noteFilter;
+  const now = Date.now();
+  const list = state.notes.filter(n => {
+    if (f === 'ALL') return true;
+    if (f === 'DUE') return (n.dueAt || 0) <= now;
+    return n.subject === f;
+  });
+
+  document.getElementById('flash-grid').innerHTML = list.map(n => {
+    const dueDays = Math.ceil(((n.dueAt || now) - now) / DAY_MS);
+    const dueLabel = dueDays <= 0 ? 'Cần ôn ngay' : `Ôn sau ${dueDays} ngày`;
+    return `
+      <div class="flashcard">
+        <div>
+          <div class="btn-row">
+            <span class="tag">${n.subject}</span>
+            <span class="muted small">${escapeHtml(n.trap || 'Điều kiện')} · ${dueLabel}</span>
+          </div>
+          <div style="margin-top:10px"><strong>${escapeHtml(n.front)}</strong></div>
+          <div class="back mt-10">${escapeHtml(n.back)}</div>
+        </div>
+        <div class="sm2-row">
+          <button class="btn btn-sm" onclick="rateNoteSM2(${n.id}, 1)">Quên</button>
+          <button class="btn btn-sm" onclick="rateNoteSM2(${n.id}, 3)">Mơ hồ</button>
+          <button class="btn btn-sm btn-primary" onclick="rateNoteSM2(${n.id}, 5)">Nhớ</button>
+        </div>
+      </div>`;
+  }).join('') || '<p class="muted">Không có thẻ nào khớp bộ lọc.</p>';
 }
 
 function renderChat() {
@@ -231,43 +443,89 @@ function renderChat() {
   const msgs = state.chats[sub] || [];
   const box = document.getElementById('chat-box');
   if (!msgs.length) {
-    box.innerHTML = `<div class="msg ai">Sẵn sàng hỗ trợ môn <strong>${sub}</strong>. Bạn có thể gửi bài tập hoặc hỏi khái niệm — mình sẽ tự nhớ mạch chat và lỗi sai từ Sổ tay.</div>`;
+    box.innerHTML = `<div class="msg ai"><p>Sẵn sàng hỗ trợ môn <strong>${sub}</strong>. Bạn có thể dán ảnh đề bài (<code>Ctrl+V</code>) hoặc hỏi trực tiếp.</p></div>`;
     return;
   }
-  box.innerHTML = msgs.map(m => `<div class="msg ${m.role}">${m.text}</div>`).join('');
+  box.innerHTML = msgs.map((m, idx) => {
+    const imgHtml = m.image ? `<img class="msg-img" src="${m.image}" alt="Ảnh đề bài" />` : '';
+    if (m.role === 'user') {
+      return `<div class="msg user">${imgHtml}${renderMathText(m.text)}</div>`;
+    }
+    return `
+      <div class="msg ai">
+        ${imgHtml}
+        ${renderMathText(m.text)}
+        <div class="msg-actions">
+          <button class="btn btn-sm" onclick="copyChatMsg('${sub}', ${idx})">Copy</button>
+          <button class="btn btn-sm" onclick="saveChatToNotes('${sub}', ${idx})">+ Lưu Sổ tay</button>
+        </div>
+      </div>`;
+  }).join('');
+  applyKatex(box);
   box.scrollTop = box.scrollHeight;
 }
+
+window.copyChatMsg = (sub, idx) => {
+  const m = state.chats[sub]?.[idx];
+  if (!m) return;
+  navigator.clipboard?.writeText(m.text);
+  setStatus('Đã copy câu trả lời ✓');
+};
+
+window.saveChatToNotes = async (sub, idx) => {
+  const m = state.chats[sub]?.[idx];
+  if (!m) return;
+  state.notes.unshift({
+    id: Date.now(),
+    subject: sub,
+    trap: 'Điều kiện',
+    front: `Tóm tắt ${sub}`,
+    back: m.text.slice(0, 220),
+    ease: 2.5,
+    interval: 1,
+    reps: 0,
+    dueAt: Date.now()
+  });
+  await syncToSQL();
+  renderNotes();
+  renderDashboard();
+  setStatus('Đã nạp vào Sổ tay SM-2 ✓');
+};
 
 async function sendChat() {
   const input = document.getElementById('chat-input');
   const text = input.value.trim();
-  if (!text) return;
+  if (!text && !pendingImage) return;
+
   const sub = document.getElementById('ai-subject').value;
   const mode = document.getElementById('ai-mode').value;
+  const selectedModel = document.getElementById('ai-model').value;
 
   state.chats[sub] = state.chats[sub] || [];
-  state.chats[sub].push({ role: 'user', text });
+  const imgSnapshot = pendingImage ? pendingImage.dataUrl : null;
+  state.chats[sub].push({ role: 'user', text: text || '(Xem ảnh đề bài)', image: imgSnapshot });
   input.value = '';
+  clearPendingImage();
   renderChat();
 
-  const recentNotes = state.notes
-    .filter(n => n.subject === sub)
-    .slice(0, 3)
-    .map(n => `- ${n.front}: ${n.back}`)
-    .join('\n');
-
-  const historyText = state.chats[sub]
-    .slice(-6)
-    .map(m => `${m.role === 'user' ? 'Học sinh' : 'AI'}: ${m.text}`)
-    .join('\n');
+  const recentNotes = state.notes.filter(n => n.subject === sub).slice(0, 3).map(n => `- ${n.front}: ${n.back}`).join('\n');
+  const historyText = state.chats[sub].slice(-6).map(m => `${m.role === 'user' ? 'Học sinh' : 'AI'}: ${m.text}`).join('\n');
 
   let reply = `[Mô phỏng · ${sub} · ${mode}] Đã nạp hồ sơ. Hãy kiểm tra điều kiện, công thức và bẫy đề.`;
 
   if (state.apiKey?.trim()) {
-    const prompt = `${state.profile}\nMôn: ${sub} | Chế độ: ${mode}\n${recentNotes ? `Lỗi sai / lưu ý gần đây của học sinh:\n${recentNotes}\n` : ''}\nLịch sử gần đây:\n${historyText}\n\nHãy trả lời súc tích, dễ hiểu cho câu hỏi mới nhất.`;
-    const models = ['gemini-3.8-flash', 'gemini-3-flash', 'gemini-2.5-flash'];
-    let lastError = '';
+    const prompt = `${state.profile}\nMôn: ${sub} | Chế độ: ${mode}\n${recentNotes ? `Lỗi sai / lưu ý gần đây:\n${recentNotes}\n` : ''}Lịch sử gần đây:\n${historyText}\n\nTrả lời súc tích, dùng LaTeX ($...$ hoặc $$...$$) cho công thức.`;
+    const parts = [{ text: prompt }];
+    if (imgSnapshot) {
+      const match = imgSnapshot.match(/^data:(.*?);base64,(.*)$/);
+      if (match) parts.push({ inlineData: { mimeType: match[1], data: match[2] } });
+    }
 
+    const models = selectedModel === 'auto'
+      ? ['gemini-3.8-flash', 'gemini-3-flash', 'gemini-2.5-flash']
+      : [selectedModel];
+
+    let lastError = '';
     try {
       for (const model of models) {
         const res = await fetch(
@@ -275,36 +533,20 @@ async function sendChat() {
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+            body: JSON.stringify({ contents: [{ parts }] })
           }
         );
-
-        if (res.status === 429) {
-          reply = '⚠️ Đã chạm giới hạn lượt gọi (429). Chờ khoảng 30–60 giây rồi gửi lại nhé.';
-          lastError = '';
-          break;
-        }
-
+        if (res.status === 429) { reply = '⚠️ Chạm giới hạn lượt gọi (429). Thử lại sau 30–60s.'; lastError = ''; break; }
         const data = await res.json();
         const textOut = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (res.ok && textOut) {
-          reply = textOut;
-          lastError = '';
-          break;
-        }
-
+        if (res.ok && textOut) { reply = textOut; lastError = ''; break; }
         const msg = data?.error?.message || `HTTP ${res.status}`;
         lastError = `Lỗi API (${model}): ${msg}`;
-        if (
-          !/no longer available|not found|not supported|high demand|overloaded|unavailable/i.test(msg) &&
-          ![500, 502, 503, 504].includes(res.status)
-        ) {
-          break;
-        }
+        if (!/no longer available|not found|not supported|high demand|overloaded|unavailable/i.test(msg) && ![500, 502, 503, 504].includes(res.status)) break;
       }
       if (lastError) reply = lastError;
     } catch {
-      reply = '⚠️ Lỗi kết nối mạng hoặc API Key bị chặn. Đang chuyển về lưu local.';
+      reply = '⚠️ Lỗi kết nối mạng hoặc API Key bị chặn.';
     }
   }
 
@@ -313,11 +555,37 @@ async function sendChat() {
   renderChat();
 }
 
+function setPendingImage(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    pendingImage = { dataUrl: reader.result };
+    document.getElementById('img-preview').src = reader.result;
+    document.getElementById('img-preview-bar').classList.remove('hidden');
+  };
+  reader.readAsDataURL(file);
+}
+
+function clearPendingImage() {
+  pendingImage = null;
+  document.getElementById('ai-image-input').value = '';
+  document.getElementById('img-preview-bar').classList.add('hidden');
+}
+
+function switchTab(tab) {
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tab));
+  const [title, desc] = TAB_META[tab] || ['MTA-2029', ''];
+  document.getElementById('page-title').textContent = title;
+  document.getElementById('page-desc').textContent = desc;
+  if (tab === 'reports') renderReports();
+}
+
 function hydrateInputs() {
   document.getElementById('weekly-note').value = state.weeklyNote || '';
   document.getElementById('monthly-note').value = state.monthlyNote || '';
   document.getElementById('profile-text').value = state.profile || '';
   document.getElementById('api-key').value = state.apiKey || '';
+  document.getElementById('ai-model').value = state.aiModel || 'auto';
   document.getElementById('sb-url').value = state.supabase?.url || DEFAULT_STATE.supabase.url;
   document.getElementById('sb-key').value = state.supabase?.key || DEFAULT_STATE.supabase.key;
   document.getElementById('sb-user-key').value = state.supabase?.userKey || 'ducminh-mta-2029';
@@ -329,91 +597,262 @@ function renderAll() {
   renderRoadmap();
   renderNotes();
   renderChat();
+  renderReports();
 }
 
-// Navigation
-document.querySelectorAll('.nav-btn').forEach(btn => {
+// Pomodoro
+function updatePomoClock() {
+  const m = String(Math.floor(pomoSeconds / 60)).padStart(2, '0');
+  const s = String(pomoSeconds % 60).padStart(2, '0');
+  document.getElementById('pomo-clock').textContent = `${m}:${s}`;
+}
+
+document.querySelectorAll('#pomo-presets .seg-btn').forEach(btn => {
   btn.addEventListener('click', () => {
-    const tab = btn.dataset.tab;
-    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('#pomo-presets .seg-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
-    document.getElementById('tab-' + tab).classList.add('active');
-    const [title, desc] = TAB_META[tab] || ['MTA-2029', ''];
-    document.getElementById('page-title').textContent = title;
-    document.getElementById('page-desc').textContent = desc;
+    pomoPreset = Number(btn.dataset.mins);
+    pomoSeconds = pomoPreset * 60;
+    clearInterval(pomoTimer); pomoTimer = null;
+    document.getElementById('btn-pomo-toggle').textContent = 'Bắt đầu';
+    updatePomoClock();
   });
 });
 
-document.querySelectorAll('.grade-btn').forEach(btn => {
+document.getElementById('btn-pomo-toggle').addEventListener('click', async () => {
+  const btn = document.getElementById('btn-pomo-toggle');
+  if (pomoTimer) {
+    clearInterval(pomoTimer); pomoTimer = null;
+    btn.textContent = 'Tiếp tục';
+    return;
+  }
+  btn.textContent = 'Tạm dừng';
+  pomoTimer = setInterval(async () => {
+    pomoSeconds -= 1;
+    if (pomoSeconds <= 0) {
+      clearInterval(pomoTimer); pomoTimer = null;
+      const sub = document.getElementById('pomo-subject').value;
+      recordStudyMinutes(sub, pomoPreset);
+      pomoSeconds = pomoPreset * 60;
+      btn.textContent = 'Bắt đầu';
+      await syncToSQL();
+      renderDashboard(); renderReports();
+      alert(`Hoàn thành ${pomoPreset} phút môn ${sub}!`);
+    }
+    updatePomoClock();
+  }, 1000);
+});
+
+document.getElementById('btn-pomo-reset').addEventListener('click', () => {
+  clearInterval(pomoTimer); pomoTimer = null;
+  pomoSeconds = pomoPreset * 60;
+  document.getElementById('btn-pomo-toggle').textContent = 'Bắt đầu';
+  updatePomoClock();
+});
+
+document.getElementById('btn-pomo-log').addEventListener('click', async () => {
+  const sub = document.getElementById('pomo-subject').value;
+  recordStudyMinutes(sub, 15);
+  await syncToSQL();
+  renderDashboard(); renderReports();
+});
+
+// Navigation & Pills
+document.querySelectorAll('.nav-btn').forEach(btn => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
+
+document.querySelectorAll('#ai-subject-pills .seg-btn').forEach(btn => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.grade-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('#ai-subject-pills .seg-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('ai-subject').value = btn.dataset.val;
+    renderChat();
+  });
+});
+
+document.querySelectorAll('#grade-pills .seg-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#grade-pills .seg-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     state.gradeFilter = btn.dataset.grade;
     renderRoadmap();
   });
 });
 
-document.getElementById('btn-send-chat').addEventListener('click', sendChat);
-document.getElementById('chat-input').addEventListener('keydown', e => {
-  if (e.key === 'Enter') sendChat();
+document.querySelectorAll('#note-filter-pills .seg-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#note-filter-pills .seg-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.noteFilter = btn.dataset.filter;
+    renderNotes();
+  });
 });
-document.getElementById('ai-subject').addEventListener('change', renderChat);
+
+document.getElementById('roadmap-subject-filter').addEventListener('change', renderRoadmap);
+document.getElementById('ai-model').addEventListener('change', e => { state.aiModel = e.target.value; saveLocal(); });
+document.getElementById('btn-send-chat').addEventListener('click', sendChat);
+document.getElementById('chat-input').addEventListener('keydown', e => { if (e.key === 'Enter') sendChat(); });
+document.getElementById('chat-input').addEventListener('paste', e => {
+  const item = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith('image/'));
+  if (item) setPendingImage(item.getAsFile());
+});
+document.getElementById('ai-image-input').addEventListener('change', e => {
+  if (e.target.files?.[0]) setPendingImage(e.target.files[0]);
+});
+document.getElementById('btn-remove-img').addEventListener('click', clearPendingImage);
 document.getElementById('btn-clear-chat').addEventListener('click', () => {
   const sub = document.getElementById('ai-subject').value;
-  state.chats[sub] = [];
-  saveLocal();
-  renderChat();
+  state.chats[sub] = []; saveLocal(); renderChat();
 });
 
+// Quick Actions
+document.getElementById('qa-go-ai').addEventListener('click', () => switchTab('ai'));
+document.getElementById('qa-go-sm2').addEventListener('click', () => {
+  state.noteFilter = 'DUE';
+  document.querySelectorAll('#note-filter-pills .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.filter === 'DUE'));
+  switchTab('notes'); renderNotes();
+});
+document.getElementById('qa-go-report').addEventListener('click', () => switchTab('reports'));
+document.getElementById('qa-export-json').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `mta2029-backup-${todayKey(0)}.json`;
+  a.click();
+});
+
+document.getElementById('btn-download-report').addEventListener('click', () => {
+  const r = buildMonthlyReport();
+  const text = [
+    `BÁO CÁO HỌC TẬP THÁNG ${r.monthPrefix} - MTA-2029`,
+    `Tổng thời gian: ${r.totalMins} phút (${(r.totalMins / 60).toFixed(1)}h)`,
+    ...Object.entries(r.bySub).map(([k, v]) => `- ${k}: ${v} phút`),
+    `Môn ưu tiên cải thiện: ${r.weakest.subject}`,
+    `Đề xuất tháng tới: ` + r.recs.map(x => `${x.subject} ${x.pct}%`).join(', ')
+  ].join('\n');
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `bao-cao-thang-${r.monthPrefix}.txt`;
+  a.click();
+});
+
+// Command Palette
+const PALETTE_ITEMS = [
+  { label: '📊 Tổng quan', run: () => switchTab('dashboard') },
+  { label: '🤖 Trợ lý AI', run: () => switchTab('ai') },
+  { label: '🗺️ Lộ trình 3 năm', run: () => switchTab('roadmap') },
+  { label: '🃏 Sổ tay & SM-2', run: () => switchTab('notes') },
+  { label: '📈 Thống kê & Báo cáo tháng', run: () => switchTab('reports') },
+  { label: '⚙️ SQL & Hồ sơ', run: () => switchTab('settings') },
+  { label: '🗑️ Xóa hội thoại môn hiện tại', run: () => {
+    const sub = document.getElementById('ai-subject').value;
+    state.chats[sub] = []; saveLocal(); renderChat();
+  } }
+];
+
+function openPalette() {
+  const modal = document.getElementById('palette-modal');
+  const input = document.getElementById('palette-input');
+  modal.classList.add('open');
+  input.value = '';
+  renderPalette('');
+  input.focus();
+}
+
+function renderPalette(q) {
+  const items = PALETTE_ITEMS.filter(x => x.label.toLowerCase().includes(q.toLowerCase()));
+  document.getElementById('palette-results').innerHTML = items.map((x, i) =>
+    `<button class="palette-item" data-idx="${i}">${x.label}</button>`
+  ).join('');
+  document.querySelectorAll('.palette-item').forEach(btn => {
+    btn.addEventListener('click', () => {
+      items[Number(btn.dataset.idx)].run();
+      document.getElementById('palette-modal').classList.remove('open');
+    });
+  });
+}
+
+document.getElementById('btn-open-palette').addEventListener('click', openPalette);
+document.getElementById('btn-close-palette').addEventListener('click', () => document.getElementById('palette-modal').classList.remove('open'));
+document.getElementById('palette-input').addEventListener('input', e => renderPalette(e.target.value));
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
+  if (e.key === 'Escape') {
+    document.getElementById('palette-modal').classList.remove('open');
+    document.getElementById('quiz-modal').classList.remove('open');
+  }
+});
+
+// CRUD & Settings
 document.getElementById('btn-close-quiz').addEventListener('click', () => document.getElementById('quiz-modal').classList.remove('open'));
 document.getElementById('btn-sync-now').addEventListener('click', async () => { await syncToSQL(); await pullFromSQL(); });
+document.getElementById('btn-save-eval').addEventListener('click', async () => { state.weeklyNote = document.getElementById('weekly-note').value; await syncToSQL(); });
+document.getElementById('btn-save-month').addEventListener('click', async () => { state.monthlyNote = document.getElementById('monthly-note').value; await syncToSQL(); });
 
-document.getElementById('btn-save-eval').addEventListener('click', async () => {
-  state.weeklyNote = document.getElementById('weekly-note').value;
-  await syncToSQL();
-});
-document.getElementById('btn-save-month').addEventListener('click', async () => {
-  state.monthlyNote = document.getElementById('monthly-note').value;
-  await syncToSQL();
-});
 document.getElementById('btn-add-lesson').addEventListener('click', async () => {
-  const title = prompt('Tên bài học:');
-  if (!title) return;
+  const title = prompt('Tên bài học:'); if (!title) return;
   const subject = prompt('Môn:', 'Toán') || 'Toán';
   state.roadmap.push({ id: Date.now(), grade: state.gradeFilter, subject, title, done: false });
-  await syncToSQL();
-  renderAll();
+  await syncToSQL(); renderAll();
 });
+
 document.getElementById('btn-add-note').addEventListener('click', async () => {
   const subject = document.getElementById('note-subject').value;
+  const trap = document.getElementById('note-trap').value;
   const front = document.getElementById('note-front').value.trim();
   const back = document.getElementById('note-back').value.trim();
   if (!front || !back) return;
-  state.notes.unshift({ id: Date.now(), subject, front, back });
+  state.notes.unshift({ id: Date.now(), subject, trap, front, back, ease: 2.5, interval: 1, reps: 0, dueAt: Date.now() });
   document.getElementById('note-front').value = '';
   document.getElementById('note-back').value = '';
-  await syncToSQL();
-  renderAll();
+  await syncToSQL(); renderAll();
 });
+
+document.getElementById('btn-toggle-key').addEventListener('click', () => {
+  const inp = document.getElementById('api-key');
+  inp.type = inp.type === 'password' ? 'text' : 'password';
+});
+
+document.getElementById('btn-ping-api').addEventListener('click', async () => {
+  const key = document.getElementById('api-key').value.trim() || state.apiKey;
+  if (!key) return alert('Chưa có API Key.');
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
+    alert(res.ok ? 'API Key hợp lệ (200 OK).' : `Lỗi API: HTTP ${res.status}`);
+  } catch { alert('Không kết nối được tới Gemini API.'); }
+});
+
 document.getElementById('btn-save-profile').addEventListener('click', async () => {
   state.profile = document.getElementById('profile-text').value;
   state.apiKey = document.getElementById('api-key').value.trim();
-  updateAIBadge();
-  await syncToSQL();
+  updateAIBadge(); await syncToSQL();
   alert('Đã lưu hồ sơ & API Key.');
 });
+
 document.getElementById('btn-save-sql').addEventListener('click', async () => {
   state.supabase = {
     url: document.getElementById('sb-url').value.trim() || DEFAULT_STATE.supabase.url,
     key: document.getElementById('sb-key').value.trim() || DEFAULT_STATE.supabase.key,
     userKey: document.getElementById('sb-user-key').value.trim() || 'ducminh-mta-2029'
   };
-  saveLocal();
-  await pullFromSQL();
-  await syncToSQL();
+  saveLocal(); await pullFromSQL(); await syncToSQL();
 });
 
+document.getElementById('import-json-input').addEventListener('change', e => {
+  const file = e.target.files?.[0]; if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      const parsed = JSON.parse(reader.result);
+      state = { ...state, ...parsed, apiKey: state.apiKey };
+      hydrateInputs(); await syncToSQL(); renderAll();
+      alert('Đã nhập dữ liệu JSON.');
+    } catch { alert('File JSON không hợp lệ.'); }
+  };
+  reader.readAsText(file);
+});
+
+updatePomoClock();
 hydrateInputs();
 renderAll();
 pullFromSQL();
