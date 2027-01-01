@@ -1,4 +1,5 @@
-const STORAGE_KEY = 'mta2029_v2_state';
+const STORAGE_KEY = 'mta2029_v3_state';
+
 const DEFAULT_STATE = {
   gradeFilter: '10',
   apiKey: '',
@@ -7,7 +8,7 @@ const DEFAULT_STATE = {
     key: 'sb_publishable_o8O08I4ZFykn4f7It54BmA_tr_8lhDq',
     userKey: 'ducminh-mta-2029'
   },
-  profile: 'Học sinh lớp 10 (THPT Nam Trực), hướng khối tự nhiên & AI, mục tiêu MTA 2029. Giải rõ bản chất, công thức, ví dụ và bẫy hay gặp.',
+  profile: 'Học sinh lớp 10 (THPT Nam Trực), hướng khối tự nhiên & AI, mục tiêu Học viện Kỹ thuật Quân sự (MTA) 2029. Giải thích rõ bản chất, công thức, ví dụ và bẫy đề hay gặp.',
   weeklyNote: '',
   monthlyNote: '',
   pomoMinutes: 0,
@@ -21,6 +22,14 @@ const DEFAULT_STATE = {
   notes: [
     { id: 1, subject: 'Toán', front: 'Điều kiện √A', back: 'A ≥ 0 (nhớ kiểm tra mẫu ≠ 0)' }
   ]
+};
+
+const TAB_META = {
+  dashboard: ['Tổng quan & Đánh giá', 'Theo dõi tiến độ mục tiêu Học viện Kỹ thuật Quân sự 2029'],
+  ai: ['Trợ lý AI Học tập', 'Có nhớ ngữ cảnh hội thoại & tự nhắc lỗi sai từ Sổ tay'],
+  roadmap: ['Lộ trình 3 năm', 'Đánh dấu hoàn thành bài học và luyện Mini-Quiz ngay'],
+  notes: ['Sổ tay & Flashcard', 'Lưu công thức và lỗi sai thường gặp để ôn nhanh'],
+  settings: ['SQL & Hồ sơ', 'Cấu hình đồng bộ Supabase và Gemini API Key']
 };
 
 let state = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null') || structuredClone(DEFAULT_STATE);
@@ -43,9 +52,7 @@ function sbHeaders() {
     'Content-Type': 'application/json',
     Prefer: 'resolution=merge-duplicates'
   };
-  if (key.startsWith('eyJ')) {
-    headers.Authorization = `Bearer ${key}`;
-  }
+  if (key.startsWith('eyJ')) headers.Authorization = `Bearer ${key}`;
   return headers;
 }
 
@@ -54,10 +61,25 @@ function restBase() {
   return clean.endsWith('/rest/v1') ? clean : `${clean}/rest/v1`;
 }
 
+function setStatus(text) {
+  document.getElementById('sync-status').textContent = text;
+}
+
+function updateAIBadge() {
+  const badge = document.getElementById('ai-badge');
+  if (state.apiKey?.trim()) {
+    badge.textContent = 'AI: Gemini đã gắn';
+    badge.className = 'badge badge-ok';
+  } else {
+    badge.textContent = 'AI: Chế độ mô phỏng';
+    badge.className = 'badge badge-warn';
+  }
+}
+
 async function syncToSQL() {
   saveLocal();
   if (!hasSupabase()) {
-    setStatus('Chế độ: Local only (thiếu Project URL)');
+    setStatus('Local only (thiếu URL SQL)');
     return;
   }
   const { userKey } = state.supabase;
@@ -136,13 +158,11 @@ async function pullFromSQL() {
   }
 }
 
-function setStatus(text) {
-  document.getElementById('sync-status').textContent = text;
-}
-
 function renderDashboard() {
+  const total = state.roadmap.length || 1;
   const done = state.roadmap.filter(r => r.done).length;
   document.getElementById('stat-done').textContent = `${done} / ${state.roadmap.length}`;
+  document.getElementById('stat-progress').style.width = `${Math.round((done / total) * 100)}%`;
   document.getElementById('stat-notes').textContent = state.notes.length;
   const avg = state.quizScores.length
     ? Math.round(state.quizScores.reduce((a, b) => a + b, 0) / state.quizScores.length) + '%'
@@ -152,11 +172,16 @@ function renderDashboard() {
 
 function renderRoadmap() {
   const list = state.roadmap.filter(r => r.grade === state.gradeFilter);
-  document.getElementById('roadmap-list').innerHTML = list.map(r => `
-    <div class="lesson">
-      <div><strong>[${r.subject}]</strong> ${r.title} ${r.done ? '✓' : ''}</div>
-      <div>
-        <button class="btn btn-sm" onclick="toggleLesson(${r.id})">${r.done ? 'Bỏ xong' : 'Xong bài'}</button>
+  const el = document.getElementById('roadmap-list');
+  if (!list.length) {
+    el.innerHTML = `<p class="muted">Chưa có bài học cho lớp ${state.gradeFilter}. Bấm "+ Thêm bài học" để bắt đầu.</p>`;
+    return;
+  }
+  el.innerHTML = list.map(r => `
+    <div class="lesson ${r.done ? 'done' : ''}">
+      <div><span class="tag">${r.subject}</span> &nbsp; <strong>${r.title}</strong> ${r.done ? '✓' : ''}</div>
+      <div class="lesson-actions">
+        <button class="btn btn-sm ${r.done ? '' : 'btn-primary'}" onclick="toggleLesson(${r.id})">${r.done ? 'Bỏ xong' : 'Xong bài'}</button>
         <button class="btn btn-sm btn-amber" onclick="openQuiz(${r.id})">Quiz</button>
       </div>
     </div>`).join('');
@@ -187,7 +212,7 @@ window.openQuiz = (id) => {
 window.finishQuiz = async (ok, subject, title) => {
   state.quizScores.push(ok ? 100 : 40);
   if (!ok) state.notes.unshift({ id: Date.now(), subject, front: `Lỗi: ${title}`, back: 'Cần rà lại điều kiện và bước biến đổi.' });
-  document.getElementById('quiz-feedback').textContent = ok ? 'Chuẩn! +100 điểm.' : 'Sai rồi — đã thêm vào sổ tay.';
+  document.getElementById('quiz-feedback').textContent = ok ? 'Chuẩn! +100 điểm.' : 'Sai rồi — đã thêm vào Sổ tay.';
   await syncToSQL();
   renderDashboard();
   renderNotes();
@@ -196,7 +221,7 @@ window.finishQuiz = async (ok, subject, title) => {
 function renderNotes() {
   document.getElementById('flash-grid').innerHTML = state.notes.map(n => `
     <div class="flashcard" onclick="this.classList.toggle('flipped')">
-      <div><small>${n.subject}</small><div><strong>${n.front}</strong></div></div>
+      <div><span class="tag">${n.subject}</span><div style="margin-top:10px"><strong>${n.front}</strong></div></div>
       <div class="back">${n.back}</div>
     </div>`).join('');
 }
@@ -204,9 +229,13 @@ function renderNotes() {
 function renderChat() {
   const sub = document.getElementById('ai-subject').value;
   const msgs = state.chats[sub] || [];
-  document.getElementById('chat-box').innerHTML = msgs.map(m =>
-    `<div class="msg ${m.role}">${m.text}</div>`
-  ).join('');
+  const box = document.getElementById('chat-box');
+  if (!msgs.length) {
+    box.innerHTML = `<div class="msg ai">Sẵn sàng hỗ trợ môn <strong>${sub}</strong>. Bạn có thể gửi bài tập hoặc hỏi khái niệm — mình sẽ tự nhớ mạch chat và lỗi sai từ Sổ tay.</div>`;
+    return;
+  }
+  box.innerHTML = msgs.map(m => `<div class="msg ${m.role}">${m.text}</div>`).join('');
+  box.scrollTop = box.scrollHeight;
 }
 
 async function sendChat() {
@@ -215,22 +244,44 @@ async function sendChat() {
   if (!text) return;
   const sub = document.getElementById('ai-subject').value;
   const mode = document.getElementById('ai-mode').value;
+
   state.chats[sub] = state.chats[sub] || [];
   state.chats[sub].push({ role: 'user', text });
   input.value = '';
   renderChat();
 
+  const recentNotes = state.notes
+    .filter(n => n.subject === sub)
+    .slice(0, 3)
+    .map(n => `- ${n.front}: ${n.back}`)
+    .join('\n');
+
+  const historyText = state.chats[sub]
+    .slice(-6)
+    .map(m => `${m.role === 'user' ? 'Học sinh' : 'AI'}: ${m.text}`)
+    .join('\n');
+
   let reply = `[Mô phỏng · ${sub} · ${mode}] Đã nạp hồ sơ. Hãy kiểm tra điều kiện, công thức và bẫy đề.`;
-  if (state.apiKey) {
-    const prompt = `${state.profile}\nMôn: ${sub} | Chế độ: ${mode}\nCâu hỏi: ${text}`;
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(state.apiKey)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
-    });
-    const data = await res.json();
-    reply = data?.candidates?.[0]?.content?.parts?.[0]?.text || 'Lỗi phản hồi API.';
+
+  if (state.apiKey?.trim()) {
+    try {
+      const prompt = `${state.profile}\nMôn: ${sub} | Chế độ: ${mode}\n${recentNotes ? `Lỗi sai / lưu ý gần đây của học sinh:\n${recentNotes}\n` : ''}\nLịch sử gần đây:\n${historyText}\n\nHãy trả lời súc tích, dễ hiểu cho câu hỏi mới nhất.`;
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(state.apiKey.trim())}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+      });
+      if (res.status === 429) {
+        reply = '⚠️ Đã chạm giới hạn lượt gọi (429). Chờ khoảng 30–60 giây rồi gửi lại nhé.';
+      } else {
+        const data = await res.json();
+        reply = data?.candidates?.[0]?.content?.parts?.[0]?.text || `Lỗi API: ${data?.error?.message || 'Không có phản hồi.'}`;
+      }
+    } catch {
+      reply = '⚠️ Lỗi kết nối mạng hoặc API Key bị chặn. Đang chuyển về lưu local.';
+    }
   }
+
   state.chats[sub].push({ role: 'ai', text: reply });
   saveLocal();
   renderChat();
@@ -247,27 +298,48 @@ function hydrateInputs() {
 }
 
 function renderAll() {
+  updateAIBadge();
   renderDashboard();
   renderRoadmap();
   renderNotes();
   renderChat();
 }
 
+// Navigation
 document.querySelectorAll('.nav-btn').forEach(btn => {
   btn.addEventListener('click', () => {
+    const tab = btn.dataset.tab;
     document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
     document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
     btn.classList.add('active');
-    document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+    document.getElementById('tab-' + tab).classList.add('active');
+    const [title, desc] = TAB_META[tab] || ['MTA-2029', ''];
+    document.getElementById('page-title').textContent = title;
+    document.getElementById('page-desc').textContent = desc;
   });
 });
 
 document.querySelectorAll('.grade-btn').forEach(btn => {
-  btn.addEventListener('click', () => { state.gradeFilter = btn.dataset.grade; renderRoadmap(); });
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.grade-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.gradeFilter = btn.dataset.grade;
+    renderRoadmap();
+  });
 });
 
 document.getElementById('btn-send-chat').addEventListener('click', sendChat);
+document.getElementById('chat-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter') sendChat();
+});
 document.getElementById('ai-subject').addEventListener('change', renderChat);
+document.getElementById('btn-clear-chat').addEventListener('click', () => {
+  const sub = document.getElementById('ai-subject').value;
+  state.chats[sub] = [];
+  saveLocal();
+  renderChat();
+});
+
 document.getElementById('btn-close-quiz').addEventListener('click', () => document.getElementById('quiz-modal').classList.remove('open'));
 document.getElementById('btn-sync-now').addEventListener('click', async () => { await syncToSQL(); await pullFromSQL(); });
 
@@ -293,14 +365,17 @@ document.getElementById('btn-add-note').addEventListener('click', async () => {
   const back = document.getElementById('note-back').value.trim();
   if (!front || !back) return;
   state.notes.unshift({ id: Date.now(), subject, front, back });
+  document.getElementById('note-front').value = '';
+  document.getElementById('note-back').value = '';
   await syncToSQL();
   renderAll();
 });
 document.getElementById('btn-save-profile').addEventListener('click', async () => {
   state.profile = document.getElementById('profile-text').value;
   state.apiKey = document.getElementById('api-key').value.trim();
+  updateAIBadge();
   await syncToSQL();
-  alert('Đã lưu hồ sơ.');
+  alert('Đã lưu hồ sơ & API Key.');
 });
 document.getElementById('btn-save-sql').addEventListener('click', async () => {
   state.supabase = {
