@@ -295,7 +295,12 @@ async function sendChat() {
 
         const msg = data?.error?.message || `HTTP ${res.status}`;
         lastError = `Lỗi API (${model}): ${msg}`;
-        if (!/no longer available|not found|not supported/i.test(msg)) break;
+        if (
+          !/no longer available|not found|not supported|high demand|overloaded|unavailable/i.test(msg) &&
+          ![500, 502, 503, 504].includes(res.status)
+        ) {
+          break;
+        }
       }
       if (lastError) reply = lastError;
     } catch {
