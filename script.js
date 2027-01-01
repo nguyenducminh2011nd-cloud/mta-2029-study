@@ -264,19 +264,40 @@ async function sendChat() {
   let reply = `[Mô phỏng · ${sub} · ${mode}] Đã nạp hồ sơ. Hãy kiểm tra điều kiện, công thức và bẫy đề.`;
 
   if (state.apiKey?.trim()) {
+    const prompt = `${state.profile}\nMôn: ${sub} | Chế độ: ${mode}\n${recentNotes ? `Lỗi sai / lưu ý gần đây của học sinh:\n${recentNotes}\n` : ''}\nLịch sử gần đây:\n${historyText}\n\nHãy trả lời súc tích, dễ hiểu cho câu hỏi mới nhất.`;
+    const models = ['gemini-3.8-flash', 'gemini-3-flash', 'gemini-2.5-flash'];
+    let lastError = '';
+
     try {
-      const prompt = `${state.profile}\nMôn: ${sub} | Chế độ: ${mode}\n${recentNotes ? `Lỗi sai / lưu ý gần đây của học sinh:\n${recentNotes}\n` : ''}\nLịch sử gần đây:\n${historyText}\n\nHãy trả lời súc tích, dễ hiểu cho câu hỏi mới nhất.`;
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(state.apiKey.trim())}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
-      });
-      if (res.status === 429) {
-        reply = '⚠️ Đã chạm giới hạn lượt gọi (429). Chờ khoảng 30–60 giây rồi gửi lại nhé.';
-      } else {
+      for (const model of models) {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(state.apiKey.trim())}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+          }
+        );
+
+        if (res.status === 429) {
+          reply = '⚠️ Đã chạm giới hạn lượt gọi (429). Chờ khoảng 30–60 giây rồi gửi lại nhé.';
+          lastError = '';
+          break;
+        }
+
         const data = await res.json();
-        reply = data?.candidates?.[0]?.content?.parts?.[0]?.text || `Lỗi API: ${data?.error?.message || 'Không có phản hồi.'}`;
+        const textOut = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (res.ok && textOut) {
+          reply = textOut;
+          lastError = '';
+          break;
+        }
+
+        const msg = data?.error?.message || `HTTP ${res.status}`;
+        lastError = `Lỗi API (${model}): ${msg}`;
+        if (!/no longer available|not found|not supported/i.test(msg)) break;
       }
+      if (lastError) reply = lastError;
     } catch {
       reply = '⚠️ Lỗi kết nối mạng hoặc API Key bị chặn. Đang chuyển về lưu local.';
     }
