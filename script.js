@@ -85,7 +85,6 @@ function saveLocal() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
-    // Nếu ảnh base64 làm đầy localStorage, lưu bản rút gọn ảnh chat
     const slim = { ...state, chats: {} };
     for (const [k, list] of Object.entries(state.chats || {})) {
       slim.chats[k] = (list || []).map(({ image, ...rest }) => rest);
@@ -257,6 +256,12 @@ function escapeHtml(str) {
   return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+function formatInlineMd(str) {
+  return str
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+}
+
 function renderMathText(raw) {
   const safe = escapeHtml(raw);
   const lines = safe.split('\n');
@@ -267,10 +272,10 @@ function renderMathText(raw) {
     const line = lineRaw.trim();
     if (/^[\*\-]\s+/.test(line)) {
       if (!inList) { html += '<ul>'; inList = true; }
-      html += `<li>${line.replace(/^[\*\-]\s+/, '').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')}</li>`;
+      html += `<li>${formatInlineMd(line.replace(/^[\*\-]\s+/, ''))}</li>`;
     } else {
       if (inList) { html += '</ul>'; inList = false; }
-      if (line) html += `<p>${line.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')}</p>`;
+      if (line) html += `<p>${formatInlineMd(line)}</p>`;
     }
   }
   if (inList) html += '</ul>';
@@ -533,14 +538,17 @@ function renderChat() {
     if (m.role === 'user') {
       return `<div class="msg user">${imgHtml}${renderMathText(m.text)}</div>`;
     }
+    const isPendingOrError = m.text.startsWith('⏳') || m.text.startsWith('⚠️');
+    const actionsHtml = isPendingOrError ? '' : `
+      <div class="msg-actions">
+        <button class="btn btn-sm" onclick="copyChatMsg('${sub}', ${idx})">Copy</button>
+        <button class="btn btn-sm" onclick="saveChatToNotes('${sub}', ${idx})">+ Lưu Sổ tay</button>
+      </div>`;
     return `
       <div class="msg ai">
         ${imgHtml}
         ${renderMathText(m.text)}
-        <div class="msg-actions">
-          <button class="btn btn-sm" onclick="copyChatMsg('${sub}', ${idx})">Copy</button>
-          <button class="btn btn-sm" onclick="saveChatToNotes('${sub}', ${idx})">+ Lưu Sổ tay</button>
-        </div>
+        ${actionsHtml}
       </div>`;
   }).join('');
   applyKatex(box);
@@ -573,6 +581,16 @@ window.saveChatToNotes = async (sub, idx) => {
   renderDashboard();
   setStatus('Đã nạp vào Sổ tay SM-2 ✓');
 };
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+  const ctrl = new AbortController();
+  const id = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: ctrl.signal });
+  } finally {
+    clearTimeout(id);
+  }
+}
 
 async function sendChat() {
   if (isSendingChat) return;
@@ -619,15 +637,16 @@ async function sendChat() {
       : [selectedModel];
 
     let lastError = '';
-    try {
-      for (const model of models) {
-        const res = await fetch(
+    for (const model of models) {
+      try {
+        const res = await fetchWithTimeout(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ contents: [{ parts }] })
-          }
+          },
+          15000
         );
         if (res.status === 429) { reply = '⚠️ Chạm giới hạn lượt gọi (429). Thử lại sau 30–60s.'; lastError = ''; break; }
         const data = await res.json().catch(() => ({}));
@@ -636,11 +655,13 @@ async function sendChat() {
         const msg = data?.error?.message || `HTTP ${res.status}`;
         lastError = `⚠️ Lỗi API (${model}): ${msg}`;
         if (!/no longer available|not found|not supported|high demand|overloaded|unavailable/i.test(msg) && ![500, 502, 503, 504].includes(res.status)) break;
+      } catch (err) {
+        lastError = err?.name === 'AbortError'
+          ? `⚠️ Model ${model} phản hồi quá 15s, đang thử bản dự phòng...`
+          : `⚠️ Lỗi kết nối mạng hoặc CORS: ${err?.message || 'Không gọi được API'}`;
       }
-      if (lastError) reply = lastError;
-    } catch (err) {
-      reply = `⚠️ Lỗi kết nối mạng hoặc CORS: ${err?.message || 'Không gọi được API'}`;
     }
+    if (lastError) reply = lastError;
   }
 
   state.chats[sub][pendingIdx] = { role: 'ai', text: reply };
@@ -907,7 +928,7 @@ document.getElementById('btn-ping-api').addEventListener('click', async () => {
   const key = (document.getElementById('api-key').value || state.apiKey || '').trim();
   if (!key) return alert('Chưa có API Key.');
   try {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
+    const res = await fetchWithTimeout(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`, {}, 10000);
     alert(res.ok ? 'API Key hợp lệ (200 OK).' : `Lỗi API: HTTP ${res.status}`);
   } catch { alert('Không kết nối được tới Gemini API.'); }
 });
