@@ -4,201 +4,328 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MTA-2029 Command Center</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <div class="ambient-bg" aria-hidden="true">
+    <span class="orb orb-1"></span>
+    <span class="orb orb-2"></span>
+    <span class="grid-overlay"></span>
+  </div>
+
   <div class="app-shell">
     <!-- Sidebar -->
-    <aside class="sidebar">
+    <aside class="sidebar glass">
       <div class="brand">
-        <div class="brand-badge">🛡️</div>
+        <div class="brand-badge">MTA</div>
         <div>
-          <h1 class="brand-title">MTA-2029</h1>
-          <p class="brand-sub">Command Center · 10 → 12</p>
+          <div class="brand-title">MTA-2029</div>
+          <div class="brand-sub">Command Center · 10 → 12</div>
         </div>
       </div>
 
-      <nav class="nav">
-        <button class="nav-btn active" data-tab="dashboard">
-          <span class="nav-icon">📊</span> Tổng quan
-        </button>
-        <button class="nav-btn" data-tab="ai">
-          <span class="nav-icon">🤖</span> Trợ lý AI
-        </button>
-        <button class="nav-btn" data-tab="roadmap">
-          <span class="nav-icon">🗺️</span> Lộ trình 3 năm
-        </button>
-        <button class="nav-btn" data-tab="notes">
-          <span class="nav-icon">🗂️</span> Sổ tay & Flashcard
-        </button>
-        <button class="nav-btn" data-tab="settings">
-          <span class="nav-icon">⚙️</span> SQL & Hồ sơ
-        </button>
+      <nav class="nav-list">
+        <button class="nav-btn active" data-tab="dashboard">📊 Tổng quan</button>
+        <button class="nav-btn" data-tab="ai">🤖 Trợ lý AI</button>
+        <button class="nav-btn" data-tab="roadmap">🗺️ Lộ trình 3 năm</button>
+        <button class="nav-btn" data-tab="notes">🃏 Sổ tay &amp; SM-2</button>
+        <button class="nav-btn" data-tab="reports">📈 Thống kê &amp; Báo cáo</button>
+        <button class="nav-btn" data-tab="settings">⚙️ SQL &amp; Hồ sơ</button>
       </nav>
 
       <div class="sidebar-footer">
-        <div id="sync-status" class="status-pill">Đang kết nối SQL...</div>
+        <button class="glass-pill w-full" id="btn-open-palette">⌘ Tìm nhanh (Ctrl+K)</button>
+        <div class="sync-box" id="sync-status">Đang khởi tạo...</div>
       </div>
     </aside>
 
-    <!-- Main Workspace -->
-    <main class="main">
-      <header class="topbar">
+    <!-- Main -->
+    <main class="main-area">
+      <header class="topbar glass">
         <div>
-          <h2 id="page-title">Tổng quan & Đánh giá</h2>
+          <h1 id="page-title">Tổng quan &amp; Đánh giá</h1>
           <p id="page-desc" class="muted">Theo dõi tiến độ mục tiêu Học viện Kỹ thuật Quân sự 2029</p>
         </div>
         <div class="topbar-actions">
-          <span id="ai-badge" class="badge badge-ok">AI: Sẵn sàng</span>
-          <button id="btn-sync-now" class="btn btn-amber">↻ Đồng bộ SQL</button>
+          <span class="badge badge-warn" id="ai-badge">AI: Chế độ mô phỏng</span>
+          <button class="btn btn-amber" id="btn-sync-now">↻ Đồng bộ SQL</button>
         </div>
       </header>
 
       <!-- TAB 1: DASHBOARD -->
-      <section id="tab-dashboard" class="tab-pane active">
-        <div class="bento-stats">
-          <div class="card stat-card">
-            <span class="stat-label">Bài học đã hoàn thành</span>
-            <div id="stat-done" class="stat-value">0 / 3</div>
-            <div class="progress-bar"><div id="stat-progress" class="progress-fill" style="width: 0%"></div></div>
+      <section class="tab-pane active" id="tab-dashboard">
+        <div class="stats-grid">
+          <div class="card glass stat-card">
+            <div class="muted">Tiến độ lộ trình</div>
+            <div class="stat-val" id="stat-done">0 / 0</div>
+            <div class="progress-track"><div class="progress-fill" id="stat-progress"></div></div>
           </div>
-          <div class="card stat-card">
-            <span class="stat-label">Ghi chú & Lỗi sai</span>
-            <div id="stat-notes" class="stat-value">1</div>
-            <span class="stat-hint">Tự đồng bộ từ Quiz</span>
+          <div class="card glass stat-card">
+            <div class="muted">Học tuần này</div>
+            <div class="stat-val" id="stat-week-hours">0.0h</div>
+            <div class="muted small" id="stat-week-delta">Mục tiêu: 14h / tuần</div>
           </div>
-          <div class="card stat-card">
-            <span class="stat-label">Điểm Quiz trung bình</span>
-            <div id="stat-score" class="stat-value">--</div>
-            <span class="stat-hint">Mục tiêu: ≥ 85%</span>
+          <div class="card glass stat-card">
+            <div class="muted">Điểm Quiz TB</div>
+            <div class="stat-val" id="stat-score">--</div>
+            <div class="muted small" id="stat-due-cards">0 thẻ tới hạn ôn</div>
+          </div>
+          <div class="card glass stat-card">
+            <div class="muted">Thẻ Sổ tay</div>
+            <div class="stat-val" id="stat-notes">0</div>
+            <div class="muted small">SM-2 Spaced Repetition</div>
           </div>
         </div>
 
-        <div class="bento-grid-2">
-          <div class="card panel">
-            <div class="panel-head">
-              <h3>Đánh giá tuần</h3>
-              <span class="tag">Weekly Log</span>
+        <div class="two-col">
+          <!-- Pomodoro gắn môn & bài -->
+          <div class="card glass">
+            <div class="card-head">
+              <h3>⏱️ Pomodoro Học tập</h3>
+              <div class="seg-group" id="pomo-presets">
+                <button class="seg-btn active" data-mins="25">25/5</button>
+                <button class="seg-btn" data-mins="50">50/10</button>
+              </div>
             </div>
-            <textarea id="weekly-note" placeholder="Tuần này đã chắc phần nào? Hay sai ở đâu?"></textarea>
-            <div class="panel-foot">
-              <button id="btn-save-eval" class="btn btn-primary">Lưu đánh giá</button>
+            <div class="pomo-row">
+              <div class="pomo-clock" id="pomo-clock">25:00</div>
+              <div class="pomo-controls">
+                <select id="pomo-subject" class="glass-select">
+                  <option>Toán</option>
+                  <option>Vật lí</option>
+                  <option>Hóa học</option>
+                  <option>Tiếng Anh</option>
+                  <option>Tin / AI</option>
+                </select>
+                <div class="btn-row">
+                  <button class="btn btn-primary" id="btn-pomo-toggle">Bắt đầu</button>
+                  <button class="btn" id="btn-pomo-reset">Đặt lại</button>
+                  <button class="btn btn-amber" id="btn-pomo-log">+ Ghi 15p</button>
+                </div>
+              </div>
             </div>
           </div>
 
-          <div class="card panel">
-            <div class="panel-head">
-              <h3>Mục tiêu tháng</h3>
-              <span class="tag tag-amber">Monthly Ops</span>
+          <!-- Tác vụ nhanh -->
+          <div class="card glass">
+            <div class="card-head">
+              <h3>⚡ Tác vụ nhanh</h3>
             </div>
-            <textarea id="monthly-note" placeholder="Ví dụ: Chắc ngữ pháp nền tảng Tiếng Anh, nắm vững động học Vật lí 10..."></textarea>
-            <div class="panel-foot">
-              <button id="btn-save-month" class="btn btn-amber">Lưu mục tiêu</button>
+            <div class="quick-actions">
+              <button class="glass-pill" id="qa-go-ai">🤖 Hỏi AI kèm ảnh đề</button>
+              <button class="glass-pill" id="qa-go-sm2">🃏 Ôn thẻ SM-2 tới hạn</button>
+              <button class="glass-pill" id="qa-go-report">📈 Xem báo cáo tháng</button>
+              <button class="glass-pill" id="qa-export-json">💾 Sao lưu JSON</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="card glass">
+            <h3>📝 Đánh giá tuần</h3>
+            <textarea id="weekly-note" rows="4" class="glass-input" placeholder="Điểm mạnh, phần còn hổng, kế hoạch tuần tới..."></textarea>
+            <div class="btn-row mt-10">
+              <button class="btn btn-primary" id="btn-save-eval">Lưu đánh giá</button>
+            </div>
+          </div>
+          <div class="card glass">
+            <h3>🎯 Mục tiêu &amp; tổng kết tháng</h3>
+            <textarea id="monthly-note" rows="4" class="glass-input" placeholder="Mục tiêu tháng, tỷ lệ phân bổ môn, ghi chú..."></textarea>
+            <div class="btn-row mt-10">
+              <button class="btn btn-primary" id="btn-save-month">Lưu mục tiêu</button>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- TAB 2: AI ASSISTANT -->
-      <section id="tab-ai" class="tab-pane">
-        <div class="card ai-container">
+      <!-- TAB 2: AI -->
+      <section class="tab-pane" id="tab-ai">
+        <div class="card glass ai-panel">
           <div class="ai-toolbar">
-            <div class="control-group">
-              <label>Môn học</label>
-              <select id="ai-subject">
-                <option value="Toán">Toán</option>
-                <option value="Vật lí">Vật lí</option>
-                <option value="Hóa học">Hóa học</option>
-                <option value="Tiếng Anh">Tiếng Anh</option>
+            <div class="toolbar-item">
+              <span class="muted small">Môn học</span>
+              <div class="seg-group" id="ai-subject-pills">
+                <button class="seg-btn active" data-val="Toán">Toán</button>
+                <button class="seg-btn" data-val="Vật lí">Vật lí</button>
+                <button class="seg-btn" data-val="Hóa học">Hóa</button>
+                <button class="seg-btn" data-val="Tiếng Anh">Anh</button>
+                <button class="seg-btn" data-val="Tin / AI">AI</button>
+              </div>
+              <select id="ai-subject" class="sr-only">
+                <option>Toán</option>
+                <option>Vật lí</option>
+                <option>Hóa học</option>
+                <option>Tiếng Anh</option>
+                <option>Tin / AI</option>
               </select>
             </div>
-            <div class="control-group">
-              <label>Chế độ</label>
-              <select id="ai-mode">
-                <option value="Giải chi tiết & bẫy đề">Giải chi tiết & bẫy đề</option>
-                <option value="Gợi ý tư duy (không lộ đáp án)">Gợi ý tư duy</option>
-                <option value="Tạo 3 câu luyện nhanh">Tạo 3 câu luyện nhanh</option>
+
+            <div class="toolbar-item">
+              <span class="muted small">Chế độ</span>
+              <select id="ai-mode" class="glass-select">
+                <option>Giải chi tiết &amp; bẫy đề</option>
+                <option>Gợi ý từng bước</option>
+                <option>Tóm tắt công thức</option>
+                <option>Tạo 3 câu luyện nhanh</option>
               </select>
             </div>
-            <button id="btn-clear-chat" class="btn btn-ghost btn-sm">Xóa hội thoại</button>
+
+            <div class="toolbar-item">
+              <span class="muted small">Model</span>
+              <select id="ai-model" class="glass-select">
+                <option value="auto">Auto (3.8 → 3 → 2.5)</option>
+                <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+                <option value="gemini-3-flash">gemini-3-flash</option>
+                <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+              </select>
+            </div>
+
+            <button class="btn btn-sm" id="btn-clear-chat">Xóa hội thoại</button>
           </div>
 
           <div id="chat-box" class="chat-box"></div>
 
-          <div class="chat-input-bar">
-            <input id="chat-input" type="text" placeholder="Nhập câu hỏi bài tập hoặc khái niệm cần giải thích... (Enter để gửi)" />
-            <button id="btn-send-chat" class="btn btn-primary">Gửi</button>
+          <div id="img-preview-bar" class="img-preview-bar hidden">
+            <img id="img-preview" alt="Ảnh đề bài" />
+            <span class="muted small">Ảnh đề bài đã đính kèm (hỗ trợ Ctrl+V)</span>
+            <button class="btn btn-sm" id="btn-remove-img">Gỡ ảnh</button>
+          </div>
+
+          <div class="chat-composer">
+            <label class="btn" title="Đính kèm ảnh đề bài">
+              📎 Ảnh
+              <input type="file" id="ai-image-input" accept="image/*" hidden />
+            </label>
+            <input id="chat-input" class="glass-input" placeholder="Nhập câu hỏi hoặc dán ảnh đề bài (Ctrl+V) rồi Enter..." />
+            <button class="btn btn-primary" id="btn-send-chat">Gửi</button>
           </div>
         </div>
       </section>
 
       <!-- TAB 3: ROADMAP -->
-      <section id="tab-roadmap" class="tab-pane">
-        <div class="card panel">
-          <div class="panel-head wrap">
-            <div class="segmented">
-              <button class="grade-btn active" data-grade="10">Lớp 10</button>
-              <button class="grade-btn" data-grade="11">Lớp 11</button>
-              <button class="grade-btn" data-grade="12">Lớp 12</button>
+      <section class="tab-pane" id="tab-roadmap">
+        <div class="card glass">
+          <div class="card-head wrap">
+            <div class="seg-group" id="grade-pills">
+              <button class="seg-btn active" data-grade="10">Lớp 10</button>
+              <button class="seg-btn" data-grade="11">Lớp 11</button>
+              <button class="seg-btn" data-grade="12">Lớp 12</button>
             </div>
-            <button id="btn-add-lesson" class="btn btn-primary">+ Thêm bài học</button>
+            <div class="btn-row">
+              <select id="roadmap-subject-filter" class="glass-select">
+                <option value="ALL">Tất cả môn</option>
+                <option>Toán</option>
+                <option>Vật lí</option>
+                <option>Hóa học</option>
+                <option>Tiếng Anh</option>
+                <option>Tin / AI</option>
+              </select>
+              <button class="btn btn-primary" id="btn-add-lesson">+ Thêm bài học</button>
+            </div>
           </div>
           <div id="roadmap-list" class="lesson-list"></div>
         </div>
       </section>
 
-      <!-- TAB 4: NOTES & FLASHCARDS -->
-      <section id="tab-notes" class="tab-pane">
-        <div class="card panel add-note-panel">
-          <div class="panel-head">
-            <h3>Thêm thẻ ghi nhớ mới</h3>
-            <span class="tag">Bấm vào thẻ để lật</span>
+      <!-- TAB 4: NOTES & SM-2 -->
+      <section class="tab-pane" id="tab-notes">
+        <div class="card glass">
+          <div class="card-head wrap">
+            <h3>Thêm thẻ công thức / Lỗi sai</h3>
+            <div class="seg-group" id="note-filter-pills">
+              <button class="seg-btn active" data-filter="ALL">Tất cả</button>
+              <button class="seg-btn" data-filter="DUE">Tới hạn ôn</button>
+              <button class="seg-btn" data-filter="Toán">Toán</button>
+              <button class="seg-btn" data-filter="Vật lí">Vật lí</button>
+              <button class="seg-btn" data-filter="Tiếng Anh">Anh</button>
+            </div>
           </div>
+
           <div class="note-form">
-            <select id="note-subject">
-              <option value="Toán">Toán</option>
-              <option value="Vật lí">Vật lí</option>
-              <option value="Hóa học">Hóa học</option>
-              <option value="Tiếng Anh">Tiếng Anh</option>
+            <select id="note-subject" class="glass-select">
+              <option>Toán</option>
+              <option>Vật lí</option>
+              <option>Hóa học</option>
+              <option>Tiếng Anh</option>
+              <option>Tin / AI</option>
             </select>
-            <input id="note-front" type="text" placeholder="Mặt trước (Công thức / Câu hỏi)" />
-            <input id="note-back" type="text" placeholder="Mặt sau (Giải thích / Bẫy hay gặp)" />
-            <button id="btn-add-note" class="btn btn-primary">+ Thêm thẻ</button>
+            <select id="note-trap" class="glass-select">
+              <option value="Điều kiện">Bẫy: Điều kiện</option>
+              <option value="Đơn vị">Bẫy: Đơn vị</option>
+              <option value="Đọc đề">Bẫy: Đọc thiếu đề</option>
+              <option value="Tính toán">Bẫy: Tính toán</option>
+            </select>
+            <input id="note-front" class="glass-input" placeholder="Mặt trước / Lỗi sai..." />
+            <input id="note-back" class="glass-input" placeholder="Mặt sau / Cách khắc phục..." />
+            <button class="btn btn-primary" id="btn-add-note">Lưu thẻ</button>
           </div>
+
+          <div id="flash-grid" class="flash-grid"></div>
         </div>
-        <div id="flash-grid" class="flash-grid"></div>
       </section>
 
-      <!-- TAB 5: SETTINGS -->
-      <section id="tab-settings" class="tab-pane">
-        <div class="bento-grid-2">
-          <div class="card panel">
-            <div class="panel-head">
-              <h3>Hồ sơ học tập & AI</h3>
-              <span class="tag">Gemini API</span>
+      <!-- TAB 5: WEEKLY STATS & MONTHLY REPORT -->
+      <section class="tab-pane" id="tab-reports">
+        <div class="two-col">
+          <div class="card glass">
+            <div class="card-head">
+              <h3>📊 Thời gian học 7 ngày qua</h3>
+              <span class="badge badge-ok" id="week-total-badge">0 phút</span>
             </div>
-            <label class="field-label">Hồ sơ gửi kèm AI</label>
-            <textarea id="profile-text" rows="4"></textarea>
-            <label class="field-label">Gemini API Key</label>
-            <input id="api-key" type="password" placeholder="Dán API Key tại đây..." />
-            <div class="panel-foot">
-              <button id="btn-save-profile" class="btn btn-primary">Lưu hồ sơ & Key</button>
+            <div id="weekly-chart" class="chart-box"></div>
+            <div id="subject-breakdown" class="breakdown-list"></div>
+          </div>
+
+          <div class="card glass">
+            <div class="card-head">
+              <h3>🗓️ Báo cáo tháng &amp; Điều chỉnh lịch</h3>
+              <button class="btn btn-sm btn-amber" id="btn-download-report">Tải báo cáo</button>
+            </div>
+            <div id="monthly-report-box" class="report-box"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 6: SETTINGS -->
+      <section class="tab-pane" id="tab-settings">
+        <div class="two-col">
+          <div class="card glass">
+            <div class="card-head">
+              <h3>Hồ sơ học tập &amp; AI</h3>
+              <span class="badge badge-ok">Gemini API</span>
+            </div>
+            <label class="muted small">Hồ sơ gửi kèm AI</label>
+            <textarea id="profile-text" rows="5" class="glass-input"></textarea>
+            <label class="muted small mt-10">Gemini API Key (chỉ lưu local)</label>
+            <div class="btn-row">
+              <input id="api-key" type="password" class="glass-input" placeholder="Dán API Key tại đây..." />
+              <button class="btn btn-sm" id="btn-toggle-key">Hiện</button>
+            </div>
+            <div class="btn-row mt-10">
+              <button class="btn btn-primary" id="btn-save-profile">Lưu hồ sơ &amp; Key</button>
+              <button class="btn btn-sm" id="btn-ping-api">Test API</button>
             </div>
           </div>
 
-          <div class="card panel">
-            <div class="panel-head">
+          <div class="card glass">
+            <div class="card-head">
               <h3>Cấu hình Supabase SQL</h3>
-              <span class="tag tag-amber">Cloud Sync</span>
+              <span class="badge badge-amber">Cloud Sync</span>
             </div>
-            <label class="field-label">Project URL</label>
-            <input id="sb-url" type="text" placeholder="https://xxxx.supabase.co" />
-            <label class="field-label">Publishable / Anon Key</label>
-            <input id="sb-key" type="password" placeholder="sb_publishable_..." />
-            <label class="field-label">User Key (Mã hồ sơ riêng)</label>
-            <input id="sb-user-key" type="text" placeholder="ducminh-mta-2029" />
-            <div class="panel-foot">
-              <button id="btn-save-sql" class="btn btn-amber">Lưu & Kéo dữ liệu SQL</button>
+            <label class="muted small">Project URL</label>
+            <input id="sb-url" class="glass-input" />
+            <label class="muted small mt-10">Publishable / Anon Key</label>
+            <input id="sb-key" type="password" class="glass-input" />
+            <label class="muted small mt-10">User Key (Mã hồ sơ riêng)</label>
+            <input id="sb-user-key" class="glass-input" />
+            <div class="btn-row mt-10">
+              <button class="btn btn-amber" id="btn-save-sql">Lưu &amp; Kéo dữ liệu SQL</button>
+              <label class="btn btn-sm">
+                Nhập JSON
+                <input type="file" id="import-json-input" accept="application/json" hidden />
+              </label>
             </div>
           </div>
         </div>
@@ -206,16 +333,27 @@
     </main>
   </div>
 
-  <!-- Quiz Modal -->
-  <div id="quiz-modal" class="modal">
-    <div class="card modal-box">
-      <div class="panel-head">
-        <h3 id="quiz-title">Mini-Quiz</h3>
-        <button id="btn-close-quiz" class="btn btn-ghost btn-sm">✕</button>
+  <!-- Command Palette -->
+  <div class="modal" id="palette-modal">
+    <div class="modal-card glass">
+      <input id="palette-input" class="glass-input" placeholder="Gõ tên tab, bài học, hoặc lệnh (ví dụ: báo cáo, quiz, xóa chat)..." />
+      <div id="palette-results" class="palette-list"></div>
+      <div class="btn-row mt-10">
+        <button class="btn btn-sm" id="btn-close-palette">Đóng (Esc)</button>
       </div>
-      <p id="quiz-q" class="quiz-question"></p>
+    </div>
+  </div>
+
+  <!-- Quiz Modal -->
+  <div class="modal" id="quiz-modal">
+    <div class="modal-card glass">
+      <h3 id="quiz-title">Mini-Quiz</h3>
+      <p id="quiz-q" class="muted"></p>
       <div id="quiz-opts" class="quiz-opts"></div>
-      <p id="quiz-feedback" class="quiz-feedback"></p>
+      <div id="quiz-feedback" class="mt-10"></div>
+      <div class="btn-row mt-10">
+        <button class="btn btn-sm" id="btn-close-quiz">Đóng</button>
+      </div>
     </div>
   </div>
 
