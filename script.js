@@ -1,4 +1,5 @@
 const STORAGE_KEY = 'mta2029_v4_state';
+const LEGACY_STORAGE_KEYS = ['mta2029_v3_state'];
 const DAY_MS = 86400000;
 
 const DEFAULT_STATE = {
@@ -38,7 +39,25 @@ const TAB_META = {
   settings: ['SQL & Hồ sơ', 'Cấu hình đồng bộ Supabase và Gemini API Key']
 };
 
-let state = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null') || structuredClone(DEFAULT_STATE);
+function loadInitialState() {
+  const current = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+  let legacy = null;
+  for (const k of LEGACY_STORAGE_KEYS) {
+    const raw = localStorage.getItem(k);
+    if (raw) {
+      try { legacy = JSON.parse(raw); break; } catch {}
+    }
+  }
+  const merged = {
+    ...structuredClone(DEFAULT_STATE),
+    ...(legacy || {}),
+    ...(current || {})
+  };
+  if (!merged.apiKey && legacy?.apiKey) merged.apiKey = legacy.apiKey;
+  return merged;
+}
+
+let state = loadInitialState();
 state.supabase = { ...DEFAULT_STATE.supabase, ...(state.supabase || {}) };
 state.studyLogs = Array.isArray(state.studyLogs) ? state.studyLogs : [];
 state.notes = (Array.isArray(state.notes) ? state.notes : []).map(n => ({
@@ -50,7 +69,7 @@ state.notes = (Array.isArray(state.notes) ? state.notes : []).map(n => ({
   ...n
 }));
 
-let pendingImage = null; // { mimeType, base64, dataUrl }
+let pendingImage = null;
 let pomoSeconds = 25 * 60;
 let pomoPreset = 25;
 let pomoTimer = null;
@@ -152,6 +171,24 @@ async function syncToSQL() {
         })))
       });
     }
+
+    // Đồng bộ bảng study_logs nếu tồn tại trên Supabase (không làm lỗi nếu chưa tạo bảng)
+    try {
+      if (state.studyLogs.length) {
+        const rows = state.studyLogs.slice(-120).map(l => ({
+          user_key: userKey,
+          log_date: l.date,
+          subject: l.subject,
+          minutes: l.minutes
+        }));
+        await fetch(`${base}/study_logs?on_conflict=user_key,log_date,subject`, {
+          method: 'POST',
+          headers: sbHeaders(),
+          body: JSON.stringify(rows)
+        });
+      }
+    } catch {}
+
     setStatus('Đã đồng bộ SQL ✓');
   } catch {
     setStatus('Lỗi SQL (đã lưu Local)');
@@ -164,10 +201,11 @@ async function pullFromSQL() {
   const base = restBase();
   try {
     const q = `user_key=eq.${encodeURIComponent(userKey)}`;
-    const [pRes, rRes, nRes] = await Promise.all([
+    const [pRes, rRes, nRes, lRes] = await Promise.all([
       fetch(`${base}/study_profiles?${q}`, { headers: sbHeaders() }),
       fetch(`${base}/roadmap_lessons?${q}`, { headers: sbHeaders() }),
-      fetch(`${base}/study_notes?${q}`, { headers: sbHeaders() })
+      fetch(`${base}/study_notes?${q}`, { headers: sbHeaders() }),
+      fetch(`${base}/study_logs?${q}`, { headers: sbHeaders() }).catch(() => null)
     ]);
     const [profiles, roadmap, notes] = await Promise.all([pRes.json(), rRes.json(), nRes.json()]);
     if (Array.isArray(profiles) && profiles[0]) {
@@ -181,6 +219,18 @@ async function pullFromSQL() {
     if (Array.isArray(notes) && notes.length) {
       const localMap = new Map(state.notes.map(x => [x.id, x]));
       state.notes = notes.map(n => ({ ...(localMap.get(n.id) || { ease: 2.5, interval: 1, reps: 0, dueAt: Date.now() }), ...n }));
+    }
+    if (lRes && lRes.ok) {
+      const remoteLogs = await lRes.json();
+      if (Array.isArray(remoteLogs) && remoteLogs.length) {
+        const map = new Map();
+        [...state.studyLogs, ...remoteLogs.map(x => ({ date: x.log_date, subject: x.subject, minutes: x.minutes }))]
+          .forEach(item => {
+            if (!item.date || !item.subject) return;
+            map.set(`${item.date}|${item.subject}`, item);
+          });
+        state.studyLogs = [...map.values()];
+      }
     }
     saveLocal();
     hydrateInputs();
@@ -388,7 +438,6 @@ window.finishQuiz = async (ok, subject, title) => {
 };
 
 window.rateNoteSM2 = async (id, quality) => {
-  // quality: 1 = Quên, 3 = Mơ hồ, 5 = Nhớ
   const n = state.notes.find(x => x.id === id);
   if (!n) return;
   if (quality < 3) {
@@ -438,12 +487,33 @@ function renderNotes() {
   }).join('') || '<p class="muted">Không có thẻ nào khớp bộ lọc.</p>';
 }
 
+function ensureMistakeQuizButton() {
+  const clearBtn = document.getElementById('btn-clear-chat');
+  if (!clearBtn || document.getElementById('btn-mistake-quiz')) return;
+  const btn = document.createElement('button');
+  btn.id = 'btn-mistake-quiz';
+  btn.className = 'btn btn-sm btn-amber';
+  btn.textContent = 'Đề từ lỗi sai';
+  btn.addEventListener('click', () => {
+    const sub = document.getElementById('ai-subject').value;
+    const mistakes = state.notes.filter(n => n.subject === sub).slice(0, 5);
+    const listText = mistakes.length
+      ? mistakes.map(m => `- ${m.front} (${m.trap || 'Lưu ý'}): ${m.back}`).join('\n')
+      : '- Chưa có thẻ lỗi riêng, hãy tạo 3 câu hỏi bẫy đề cơ bản.';
+    document.getElementById('chat-input').value =
+      `Tạo cho tôi 3 câu luyện tập ngắn đánh đúng các lỗi sai sau của môn ${sub}, kèm đáp án & bẫy đề:\n${listText}`;
+    sendChat();
+  });
+  clearBtn.before(btn);
+}
+
 function renderChat() {
+  ensureMistakeQuizButton();
   const sub = document.getElementById('ai-subject').value;
   const msgs = state.chats[sub] || [];
   const box = document.getElementById('chat-box');
   if (!msgs.length) {
-    box.innerHTML = `<div class="msg ai"><p>Sẵn sàng hỗ trợ môn <strong>${sub}</strong>. Bạn có thể dán ảnh đề bài (<code>Ctrl+V</code>) hoặc hỏi trực tiếp.</p></div>`;
+    box.innerHTML = `<div class="msg ai"><p>Sẵn sàng hỗ trợ môn <strong>${sub}</strong>. Bạn có thể dán ảnh đề bài (<code>Ctrl+V</code>), hỏi trực tiếp hoặc bấm <strong>Đề từ lỗi sai</strong>.</p></div>`;
     return;
   }
   box.innerHTML = msgs.map((m, idx) => {
@@ -600,7 +670,6 @@ function renderAll() {
   renderReports();
 }
 
-// Pomodoro
 function updatePomoClock() {
   const m = String(Math.floor(pomoSeconds / 60)).padStart(2, '0');
   const s = String(pomoSeconds % 60).padStart(2, '0');
@@ -657,7 +726,6 @@ document.getElementById('btn-pomo-log').addEventListener('click', async () => {
   renderDashboard(); renderReports();
 });
 
-// Navigation & Pills
 document.querySelectorAll('.nav-btn').forEach(btn => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
 
 document.querySelectorAll('#ai-subject-pills .seg-btn').forEach(btn => {
@@ -704,7 +772,6 @@ document.getElementById('btn-clear-chat').addEventListener('click', () => {
   state.chats[sub] = []; saveLocal(); renderChat();
 });
 
-// Quick Actions
 document.getElementById('qa-go-ai').addEventListener('click', () => switchTab('ai'));
 document.getElementById('qa-go-sm2').addEventListener('click', () => {
   state.noteFilter = 'DUE';
@@ -736,7 +803,6 @@ document.getElementById('btn-download-report').addEventListener('click', () => {
   a.click();
 });
 
-// Command Palette
 const PALETTE_ITEMS = [
   { label: '📊 Tổng quan', run: () => switchTab('dashboard') },
   { label: '🤖 Trợ lý AI', run: () => switchTab('ai') },
@@ -783,7 +849,6 @@ document.addEventListener('keydown', e => {
   }
 });
 
-// CRUD & Settings
 document.getElementById('btn-close-quiz').addEventListener('click', () => document.getElementById('quiz-modal').classList.remove('open'));
 document.getElementById('btn-sync-now').addEventListener('click', async () => { await syncToSQL(); await pullFromSQL(); });
 document.getElementById('btn-save-eval').addEventListener('click', async () => { state.weeklyNote = document.getElementById('weekly-note').value; await syncToSQL(); });
