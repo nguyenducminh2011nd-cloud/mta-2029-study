@@ -2,7 +2,11 @@ const STORAGE_KEY = 'mta2029_v2_state';
 const DEFAULT_STATE = {
   gradeFilter: '10',
   apiKey: '',
-  supabase: { url: '', key: '', userKey: 'ducminh-mta-2029' },
+  supabase: {
+    url: 'https://iuezvuzvnhscxkqdrccp.supabase.co',
+    key: 'sb_publishable_o8O08I4ZFykn4f7It54BmA_tr_8lhDq',
+    userKey: 'ducminh-mta-2029'
+  },
   profile: 'Học sinh lớp 10 (THPT Nam Trực), hướng khối tự nhiên & AI, mục tiêu MTA 2029. Giải rõ bản chất, công thức, ví dụ và bẫy hay gặp.',
   weeklyNote: '',
   monthlyNote: '',
@@ -20,6 +24,9 @@ const DEFAULT_STATE = {
 };
 
 let state = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null') || structuredClone(DEFAULT_STATE);
+state.supabase = { ...DEFAULT_STATE.supabase, ...(state.supabase || {}) };
+if (!state.supabase.url) state.supabase.url = DEFAULT_STATE.supabase.url;
+if (!state.supabase.key) state.supabase.key = DEFAULT_STATE.supabase.key;
 
 function saveLocal() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -30,22 +37,31 @@ function hasSupabase() {
 }
 
 function sbHeaders() {
-  return {
-    apikey: state.supabase.key,
-    Authorization: `Bearer ${state.supabase.key}`,
+  const key = state.supabase.key.trim();
+  const headers = {
+    apikey: key,
     'Content-Type': 'application/json',
     Prefer: 'resolution=merge-duplicates'
   };
+  if (key.startsWith('eyJ')) {
+    headers.Authorization = `Bearer ${key}`;
+  }
+  return headers;
+}
+
+function restBase() {
+  const clean = state.supabase.url.trim().replace(/\/+$/, '');
+  return clean.endsWith('/rest/v1') ? clean : `${clean}/rest/v1`;
 }
 
 async function syncToSQL() {
   saveLocal();
   if (!hasSupabase()) {
-    setStatus('Chế độ: Local only');
+    setStatus('Chế độ: Local only (thiếu Project URL)');
     return;
   }
-  const { url, userKey } = state.supabase;
-  const base = `${url.replace(/\/+$/, '')}/rest/v1`;
+  const { userKey } = state.supabase;
+  const base = restBase();
   try {
     await fetch(`${base}/study_profiles?on_conflict=user_key`, {
       method: 'POST',
@@ -92,8 +108,8 @@ async function syncToSQL() {
 
 async function pullFromSQL() {
   if (!hasSupabase()) return;
-  const { url, userKey } = state.supabase;
-  const base = `${url.replace(/\/+$/, '')}/rest/v1`;
+  const { userKey } = state.supabase;
+  const base = restBase();
   try {
     const q = `user_key=eq.${encodeURIComponent(userKey)}`;
     const [pRes, rRes, nRes] = await Promise.all([
@@ -225,8 +241,8 @@ function hydrateInputs() {
   document.getElementById('monthly-note').value = state.monthlyNote || '';
   document.getElementById('profile-text').value = state.profile || '';
   document.getElementById('api-key').value = state.apiKey || '';
-  document.getElementById('sb-url').value = state.supabase?.url || '';
-  document.getElementById('sb-key').value = state.supabase?.key || '';
+  document.getElementById('sb-url').value = state.supabase?.url || DEFAULT_STATE.supabase.url;
+  document.getElementById('sb-key').value = state.supabase?.key || DEFAULT_STATE.supabase.key;
   document.getElementById('sb-user-key').value = state.supabase?.userKey || 'ducminh-mta-2029';
 }
 
@@ -288,8 +304,8 @@ document.getElementById('btn-save-profile').addEventListener('click', async () =
 });
 document.getElementById('btn-save-sql').addEventListener('click', async () => {
   state.supabase = {
-    url: document.getElementById('sb-url').value.trim(),
-    key: document.getElementById('sb-key').value.trim(),
+    url: document.getElementById('sb-url').value.trim() || DEFAULT_STATE.supabase.url,
+    key: document.getElementById('sb-key').value.trim() || DEFAULT_STATE.supabase.key,
     userKey: document.getElementById('sb-user-key').value.trim() || 'ducminh-mta-2029'
   };
   saveLocal();
